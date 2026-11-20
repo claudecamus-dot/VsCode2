@@ -9,7 +9,7 @@ excluded as entree_hors_plage; a value above 1 stays clipped to 1 by _clip (stor
 
 CLI: py .claude/orchestration/gravite.py on --arbitrage <key> | off | status | comparer <file.json>
 `comparer` (story 8.6) is read-only: it prints classic / gravitational / linear orders as JSON and
-never touches etat.json or trace.jsonl (plafond gap vs classer(): see comparer.__doc__).
+never touches etat.json or trace.jsonl (arm cap of a logged lot: see comparer.__doc__).
 Activation is locked behind a traced arbitration (G1-verrou): `on` needs the CONTENT KEY
 `<date>|<cible>|<first 12 hex of sha256(decision)>` of an entry of arbitrages.json whose cible is
 exactly `hub:gmah`, whose date is an ISO date not after today (UTC; a future date is refused as
@@ -531,7 +531,7 @@ def classer(candidats: list, contexte: dict | None = None, poids: dict | None = 
     ctx = dict(_valider_contexte(contexte))
     cap_malforme = "plafond_bras" in ctx and _fini(ctx["plafond_bras"]) is None
     valider_poids(poids)
-    cap_mode = plafond_courant()  # state-bound cap (comparer never reads the state: it stays at 4)
+    cap_mode = plafond_courant()  # state-bound cap (comparer reads the lot's logged mode instead)
     caps = [c for c in (_fini(e.get("plafond_bras")), _fini(ctx.get("plafond_bras", cap_mode))) if c is not None]
     ctx["plafond_bras"] = min(caps) if caps else None
     if cap_malforme:
@@ -549,15 +549,17 @@ def classer(candidats: list, contexte: dict | None = None, poids: dict | None = 
     return Classement((c for c, _ in gardes), exclus)
 
 
-def score_lineaire(candidat, contexte: dict | None = None, poids: dict | None = None) -> dict:
-    """Linear witness (story 8.6): same hard filter (filtre_dur, reused), same POIDS_DEFAUT and
-    same attraction as score(), but every penalty is linear (charge=0.9 counts 0.9, not 0.81)."""
+def score_lineaire(candidat, contexte: dict | None = None, poids: dict | None = None,
+                   cap_mode: int = PLAFOND_STANDARD) -> dict:
+    """Linear witness (story 8.6): same hard filter (filtre_dur, reused, same cap_mode), same
+    POIDS_DEFAUT and same attraction as score(), but every penalty is linear (charge=0.9 counts
+    0.9, not 0.81)."""
     contexte = _valider_contexte(contexte)
     p = valider_poids(poids)
-    raison = filtre_dur(candidat, contexte)
+    raison = filtre_dur(candidat, contexte, cap_mode)
     if raison:
         return {"eligible": False, "raison": raison, "total": None, "termes": {}}
-    termes = {"attraction": score(candidat, contexte, p)["termes"]["attraction"]}
+    termes = {"attraction": score(candidat, contexte, p, cap_mode)["termes"]["attraction"]}
     for k in PENALITES:
         termes[k] = _clip(candidat.get(k, 0))
     total = p["w_attr"] * termes["attraction"] - sum(p[k] * termes[k] for k in PENALITES)
@@ -566,10 +568,10 @@ def score_lineaire(candidat, contexte: dict | None = None, poids: dict | None = 
     return {"eligible": True, "raison": None, "total": total, "termes": termes}
 
 
-def _ordre(candidats: list, contexte: dict, poids, scoreur) -> tuple[list, list]:
+def _ordre(candidats: list, contexte: dict, poids, scoreur, cap_mode: int) -> tuple[list, list]:
     gardes, sous = [], []
     for i, c in enumerate(candidats):
-        s = scoreur(c, contexte, poids)
+        s = scoreur(c, contexte, poids, cap_mode)
         if not s["eligible"]:
             continue
         if s["total"] < PLANCHER_SCORE:
@@ -580,13 +582,31 @@ def _ordre(candidats: list, contexte: dict, poids, scoreur) -> tuple[list, list]
     return [n for _, n, _ in gardes], sous
 
 
+def plafond_du_lot(contexte: dict | None) -> int:
+    """Mode cap of a LOGGED lot (story 9.6): plafond() of the `mode` its own context recorded at
+    closure (trace_decision.contexte), PLAFOND_STANDARD when none was recorded or it is not exactly
+    `augmente`. Never the current mode: an old lot is never re-read under today's state."""
+    return plafond(_valider_contexte(contexte).get("mode"))
+
+
 def comparer(candidats, contexte: dict | None = None, poids: dict | None = None) -> dict:
     """Read-only comparison (story 8.6): classic (input) order, gravitational order (score) and
     linear order (score_lineaire), plus `exclus` as [nom, raison] pairs from filtre_dur.
     Never reads nor writes etat.json / trace.jsonl: the output is the same mode on or off.
-    PLAFOND GAP (documented, tested): the gravitational order here reads plafond_bras from the
-    CONTEXT alone (default PLAFOND_BRAS), whereas classer() also applies the cap stored in the
-    etat (min of both); a state cap lower than the context's is therefore ignored here.
+    ARM CAP (story 9.6): the cap of a LOGGED lot is read from that lot's own context, never the
+    current state. Mode cap = plafond_du_lot(contexte): 10 only when the context logged
+    `mode` exactly "augmente", else the standard 4; a logged `plafond_bras` can only lower it
+    (a malformed one excludes, fail closed); the arm count must stay below the result.
+    Limits, stated plainly:
+    (a) the lot's `mode` is SELF-DECLARED in trace_decision.contexte: it is not cross-checked
+        against a dated GMAH state (etat.json is never read here);
+    (b) log_run --contexte-json currently accepts only `bras_actifs`, so the cap 10 is reachable
+        only through a manual --trace-decision carrying its own context; every lot logged the
+        automatic way stays at 4;
+    (c) classer() applies min(state cap, context cap) bounded by the CURRENT mode: comparer and
+        classer exclude the same set only when the current state equals the lot's logged mode
+        (a lower current state cap, for instance, is applied by classer and not here).
+    `plafond_source` stays "contexte".
     Malformed context, weights or a non-list `candidats` raise ValueError (typed, nothing written).
     Duplicates keep both entries (tie-break by name then input index); inputs are not modified."""
     if not isinstance(candidats, list):
@@ -594,9 +614,10 @@ def comparer(candidats, contexte: dict | None = None, poids: dict | None = None)
     candidats = copy.deepcopy(candidats)
     ctx = copy.deepcopy(_valider_contexte(contexte))
     valider_poids(poids)
-    exclus = [[_nom(c), r] for c in candidats if (r := filtre_dur(c, ctx))]
-    grav, sous_g = _ordre(candidats, ctx, poids, score)
-    lin, sous_l = _ordre(candidats, ctx, poids, score_lineaire)
+    cap = plafond_du_lot(ctx)
+    exclus = [[_nom(c), r] for c in candidats if (r := filtre_dur(c, ctx, cap))]
+    grav, sous_g = _ordre(candidats, ctx, poids, score, cap)
+    lin, sous_l = _ordre(candidats, ctx, poids, score_lineaire, cap)
     return {"classique": [_nom(c) for c in candidats], "gravitationnel": grav, "lineaire": lin,
             "exclus": exclus, "sous_plancher": {"gravitationnel": sous_g, "lineaire": sous_l},
             "plafond_source": "contexte"}
