@@ -111,14 +111,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "py \"$CLAUDE_PROJECT_DIR/.claude/hooks/orchestrator_gate.py\"",
-            "timeout": 30,
+            "command": "py \"$CLAUDE_PROJECT_DIR/.claude/hooks/guard_dispatch_userpromptsubmit.py\" orchestrator_gate.py faucher_orphelins.py --limite-min 20",
+            "timeout": 45,
             "statusMessage": "Grille de qualification orchestrateur..."
-          },
-          {
-            "type": "command",
-            "command": "py \"$CLAUDE_PROJECT_DIR/.claude/hooks/faucher_orphelins.py\" --limite-min 20",
-            "timeout": 20
           }
         ]
       },
