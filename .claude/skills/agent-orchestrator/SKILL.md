@@ -13,15 +13,14 @@ d'office, stats plan-vs-réel par playbook/agent, `prudence` issu du diagnostic 
 `docs/wiki/technical/agents-supervision.md` (tableau de bord humain des mêmes données) et
 `.claude/orchestration/playbooks/` (workflows récurrents — format dans `playbooks/FORMAT.md`).
 
-Détail, mesures et historique de chaque section (divulgation progressive, lot 3,
-2026-10-02) — à lire quand la section s'applique :
+Détail, mesures et historique de chaque section — à lire quand la section s'applique :
 [multi-agents-briefs](references/multi-agents-briefs.md) ·
 [modes](references/modes.md) · [evolution-flotte](references/evolution-flotte.md) · [adopte](references/adopte.md) ·
 [routage-bmad](references/routage-bmad.md) · [veille](references/veille.md) ·
 [salles](references/salles.md) · [journal](references/journal.md).
 
-<!-- SOCLE-PROVENANCE: socle : 7adb47cc du 2026-11-28 -->
-> **Socle généré** — tout ce qui suit `## Méthode` vient du hub de supervision (`7adb47cc`, 2026-11-28) et sera **réécrit** à la prochaine propagation.
+<!-- SOCLE-PROVENANCE: socle : adb9bc6e du 2026-11-28 -->
+> **Socle généré** — tout ce qui suit `## Méthode` vient du hub de supervision (`adb9bc6e`, 2026-11-28) et sera **réécrit** à la prochaine propagation.
 > Le chapitre « Portée sur ce projet » ci-dessous, lui, n'est jamais réécrit : c'est le travail local.
 
 ## Portée sur ce projet
@@ -39,7 +38,7 @@ Chapitre local déplacé (divulgation progressive, SKILL.md < 500 lignes) : lire
   en jeu (voir table), ou action difficilement réversible au milieu d'un enchaînement.
   Orchestrer décide de la MÉTHODE (plan, modes, sous-agents) — pas du journal.
 - **Journaliser (`log_run.py`) — une correction ou un bug traité** avec sa preuve ; **plus chaque lot orchestré clos en mode GMAH vérifié actif** (`--lot`, § 5 ; mode éteint ou non vérifiable : rien) ; tout le reste (exécution directe, question, état des lieux, aller-retour) ne s'inscrit PAS dans `runs.jsonl` ([regles-detaillees](references/regles-detaillees.md) § « Qualifier » ; [journal](references/journal.md)).
-- **Parallèle par défaut** (2026-10-04) : sujets indépendants EN PARALLÈLE en arrière-plan, annoncé en une ligne ; garde-fous § 2 ter ; dépendance de données, même fichier ou code couplé : cascade ; agents par classe : [regles-detaillees](references/regles-detaillees.md) § « Effort proportionnel » (et § « Qualifier : parallèle par défaut »).
+- **Parallèle par défaut** : sujets indépendants EN PARALLÈLE en arrière-plan, annoncé en une ligne ; garde-fous § 2 ter ; dépendance de données, même fichier ou code couplé : cascade ; agents par classe : [regles-detaillees](references/regles-detaillees.md) § « Effort proportionnel » (et § « Qualifier : parallèle par défaut »).
 
 **Un aller-retour sur un livrable pas encore validé n'est jamais une nouvelle orchestration** : exécution directe, jamais rejournalisé ; le run reste `en-attente-validation` jusqu'à `--solde` ([regles-detaillees](references/regles-detaillees.md) § « Qualifier : aller-retour »).
 
@@ -99,7 +98,7 @@ d'intention. Détail, incidents datés et mesures : [multi-agents-briefs](refere
 - **Continuer un sous-agent** : `SendMessage` avec son agentId. **Modèle par agent** : § modèle ci-dessous.
 - **Type d'agent** : `Explore` chercher, `general-purpose` agir, `Plan` concevoir ; types maison de `.claude/agents/` (`bmad-revue`, `bmad-recherche`, `veille-agentic`, `agent-supervisor`, `agent-securite`, `bmad-test`, `scribe`).
 - **Consolidation obligatoire** : chaque étape porte un `etat` (`ok` | `echec` | `non-rendu`, § 5), un échec n'est jamais absorbé.
-- **Non-convergence** : OUTILLÉE (`py .claude/supervision/convergence.py`, hook `guard_convergence_salles.py`) ; passé 3 à 5× le p95, vérifier le disque, `TaskStop`, relancer — jamais fabriquer un résultat ; dépôt distant au repos ET pas en usage. Signal `ARRIERE-PLAN (etat_arriere_plan)` reçu (hook `signal_arriere_plan.py`) : agir DANS CE TOUR selon la commande de chaque ligne (SendMessage, TaskStop puis relance, `--clore` d'un fantôme vérifié, exécuteur de file en arrière-plan), sans attendre que l'utilisateur le demande ; état complet : `py scripts/etat_arriere_plan.py`.
+- **Non-convergence** : OUTILLÉE (`py .claude/supervision/convergence.py`, hook `guard_convergence_salles.py`) ; passé 3 à 5× le p95, vérifier le disque, `TaskStop`, relancer — jamais fabriquer un résultat ; dépôt distant au repos ET pas en usage. AU HUB : `ARRIERE-PLAN (etat_arriere_plan)` = agir dans ce tour ([règles](references/regles-detaillees.md) § « Signal ARRIERE-PLAN »).
 - **Un seul sous-agent capable avant un fan-out** ; **le relecteur n'est pas l'auteur**.
 - **Aucun agent/skill ne couvre le besoin ?** `py .claude/orchestration/git_agents_inventory.py`, puis `skill-creator`, arbitré ; noter `resolution:`.
 
