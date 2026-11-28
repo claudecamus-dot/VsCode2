@@ -20,8 +20,8 @@ Détail, mesures et historique de chaque section (divulgation progressive, lot 3
 [routage-bmad](references/routage-bmad.md) · [veille](references/veille.md) ·
 [salles](references/salles.md) · [journal](references/journal.md).
 
-<!-- SOCLE-PROVENANCE: socle : c085bba5 du 2026-11-26 -->
-> **Socle généré** — tout ce qui suit `## Méthode` vient du hub de supervision (`c085bba5`, 2026-11-26) et sera **réécrit** à la prochaine propagation.
+<!-- SOCLE-PROVENANCE: socle : 7adb47cc du 2026-11-28 -->
+> **Socle généré** — tout ce qui suit `## Méthode` vient du hub de supervision (`7adb47cc`, 2026-11-28) et sera **réécrit** à la prochaine propagation.
 > Le chapitre « Portée sur ce projet » ci-dessous, lui, n'est jamais réécrit : c'est le travail local.
 
 ## Portée sur ce projet
@@ -99,7 +99,7 @@ d'intention. Détail, incidents datés et mesures : [multi-agents-briefs](refere
 - **Continuer un sous-agent** : `SendMessage` avec son agentId. **Modèle par agent** : § modèle ci-dessous.
 - **Type d'agent** : `Explore` chercher, `general-purpose` agir, `Plan` concevoir ; types maison de `.claude/agents/` (`bmad-revue`, `bmad-recherche`, `veille-agentic`, `agent-supervisor`, `agent-securite`, `bmad-test`, `scribe`).
 - **Consolidation obligatoire** : chaque étape porte un `etat` (`ok` | `echec` | `non-rendu`, § 5), un échec n'est jamais absorbé.
-- **Non-convergence** : OUTILLÉE (`py .claude/supervision/convergence.py`, hook `guard_convergence_salles.py`) ; passé 3 à 5× le p95, vérifier le disque, `TaskStop`, relancer — jamais fabriquer un résultat ; dépôt distant au repos ET pas en usage.
+- **Non-convergence** : OUTILLÉE (`py .claude/supervision/convergence.py`, hook `guard_convergence_salles.py`) ; passé 3 à 5× le p95, vérifier le disque, `TaskStop`, relancer — jamais fabriquer un résultat ; dépôt distant au repos ET pas en usage. Signal `ARRIERE-PLAN (etat_arriere_plan)` reçu (hook `signal_arriere_plan.py`) : agir DANS CE TOUR selon la commande de chaque ligne (SendMessage, TaskStop puis relance, `--clore` d'un fantôme vérifié, exécuteur de file en arrière-plan), sans attendre que l'utilisateur le demande ; état complet : `py scripts/etat_arriere_plan.py`.
 - **Un seul sous-agent capable avant un fan-out** ; **le relecteur n'est pas l'auteur**.
 - **Aucun agent/skill ne couvre le besoin ?** `py .claude/orchestration/git_agents_inventory.py`, puis `skill-creator`, arbitré ; noter `resolution:`.
 
