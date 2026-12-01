@@ -91,6 +91,8 @@ const g = {
   recFetch: function () { return Promise.resolve({ ok: true, json: function () { return Promise.resolve({}); } }); }
 };
 g.window.MediaRecorder = doublure;
+// Story 2.3 : stand-in NEUTRE du module de niveau (rec_niveau.js, charge sans defer par base.html) que le script inline lit au chargement.
+g.recNiveau = g.window.recNiveau = { creer: function () { return { niveau: function () { return { plat: false, change: false, minutes: 0 }; }, etat: function () { return { plat: false, minutes: 0 }; }, reset: function () {} }; } };
 const bac = new Proxy(g, {
   has: function (t, p) { return typeof p === 'symbol' || HOTE.has(p) || (p in t); },
   get: function (t, p) { if (p in t) return t[p]; return HOTE.has(p) ? doublure : undefined; },

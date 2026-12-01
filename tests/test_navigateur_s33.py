@@ -36,6 +36,12 @@ _STUBS_ALERTE = "function resetNoSpeech() {} function noteNoSpeech() {}"
 _ALERTE_REELLE = r"""
 let noSpeechStreak = 0; const NOSPEECH_ALERT_AFTER = 2; let titreOrigine = null;
 let noSpeechActive = false, partagePerdu = false, alerteKind = null, partageErreur = '', sourceAvert = '';
+// Story 2.3 : stubs NEUTRES (ici `let`/`const` : un nom manquant leverait un vrai ReferenceError, pas une doublure truthy ;
+// les fonctions ne masquent jamais une version REELLE extraite plus haut dans le script).
+let niveauPlat = false, niveauMinutes = 0, plageSilence = null;
+const veilleurNiveau = { reset: function () {} };
+if (typeof marquerSilence === 'undefined') { var marquerSilence = function () {}; }
+if (typeof memoriserDistance === 'undefined') { var memoriserDistance = function () {}; }
 const NOSPEECH_TITLE_PREFIX = %(pref)s, PARTAGE_TITLE_PREFIX = %(part)s, SEGMENT_MS = 60000;
 function bandeau() { return { hidden: true, textContent: '', style: {},
   getBoundingClientRect: function () { return { height: 40 }; } }; }
@@ -574,6 +580,8 @@ def _guide(corps: str, *, remote: bool = True) -> dict:
     return _bac(code + r"""
 let out = {};
 Object.assign(bac, {
+  // Story 2.3 : stubs NEUTRES (record.html ne lit pas ces etats ; harnais permissif : un nom inconnu serait TRUTHY).
+  niveauPlat: false, niveauMinutes: 0, plageSilence: null,
   noSpeechStreak: 0, NOSPEECH_ALERT_AFTER: 2, recordingActive: true,
   noSpeechBannerEl: el('b'), noSpeechTextEl: el('t'), noSpeechFixBtn: el('f'), statusEl: el('s'),
   remoteModeEl: { checked: %(remote)s }, swapSource: function () { return false; }, refreshSource: function () {},

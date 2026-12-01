@@ -39,6 +39,10 @@ def _scenario(corps: str, *, segment_ms: int = 60000, remote: bool = False,
     recommencer = _corps_du_gestionnaire(src, "resetBtn.addEventListener('click'")
     return _bac(code + r"""
 Object.assign(bac, {
+  // Story 2.3 : stubs NEUTRES des etats nes de l'alerte de niveau (harnais permissif : un nom inconnu serait TRUTHY).
+  niveauPlat: false, niveauMinutes: 0, plageSilence: null,
+  veilleurNiveau: { reset: function () {}, niveau: function () { return { plat: false, change: false, minutes: 0 }; } },
+  marquerSilence: function () {}, memoriserDistance: function () {},
   noSpeechStreak: 0, NOSPEECH_ALERT_AFTER: 2, titreOrigine: null, noSpeechActive: false,
   partagePerdu: false, alerteKind: null, partageErreur: '', sourceAvert: '', swapSource: function () {},
   NOSPEECH_TITLE_PREFIX: %(pref)s, PARTAGE_TITLE_PREFIX: %(part)s,
