@@ -378,3 +378,77 @@ def test_purge_epargne_les_tranches_d_un_entretien_a_transcrire():
         restants = {j.session_token for j in db.query(InterviewSegmentJob).all()}
     assert "tok-atr" in restants
     assert "tok-fait2" not in restants
+
+
+# ---------------------------------------------------------------- Story 2.3 (U3b) : tout-marqueurs
+# Une séance 100 % muette ne poste que des marqueurs, `transcription_incomplete` VIDE (le muet n'est
+# pas bloquant : record_libre.html passe `!muet` à keepLostSegment). Avec l'audio sur le serveur elle
+# doit être créée `a_transcrire` (la reprise repart de l'audio), pas `a_traiter` puis `echec` à
+# l'extraction ; SANS audio elle reste `a_traiter` (docstring de `_enregistrer_libre_direct` : jamais
+# bloquer sans reprise possible). Le glyphe U+2016 est écrit en échappement.
+_MARQUEURS_SEGMENT = (
+    "⚠ [segment 1 non transcrit (aucune parole détectée) — relance possible]\n\n"
+    "⚠ [segment 2 non transcrit (aucune parole détectée) — relance possible]"
+)
+_MARQUEUR_SILENCE = "\u2016 [95 min sans parole détectée]"
+
+
+def _creer_et_lire(monkeypatch, texte, avec_audio, jeton, nom):
+    appels = []
+    monkeypatch.setattr("app.routers.interviews_libre.planifier_structuration",
+                        lambda i: appels.append(i))
+    client = TestClient(app)
+    mid = _mission(client)
+    if avec_audio:
+        fichier = _audio(mid, nom)
+        r = _poster(client, mid, texte, [{"filename": fichier, "position": 0}], jeton, audio_attendu="1")
+    else:
+        fichier = None
+        r = _poster(client, mid, texte, [], jeton)
+    assert r.status_code == 303, r.text[:300]
+    with SessionLocal() as db:
+        it = db.query(Interview).filter(Interview.mission_id == mid).one()
+        return it.structuration_status, it.raw_transcript, [s["filename"] for s in it.audio_segments], fichier, len(appels)
+
+
+def test_transcript_de_seuls_marqueurs_avec_audio_serveur_est_cree_a_transcrire(monkeypatch):
+    # P1: strip du routeur retiré (ou condition qui ignore `a_audio`) : la séance muette repart `a_traiter`
+    statut, brut, segments, fichier, appels = _creer_et_lire(
+        monkeypatch, _MARQUEURS_SEGMENT, True, "tok-ms-1", "marqueurs-seuls.webm")
+    assert statut == "a_transcrire", statut           # HEAD : `a_traiter`, puis `echec` à l'extraction
+    assert brut == _MARQUEURS_SEGMENT                  # texte stocké tel quel
+    assert segments == [fichier]
+    assert appels == 0                                 # pas de structuration d'un texte sans contenu
+
+
+def test_transcript_de_seuls_marqueurs_de_silence_avec_audio_serveur_est_cree_a_transcrire(monkeypatch):
+    # P1: strip du routeur qui ignore le glyphe U+2016 (nettoyeur non élargi) : `a_traiter`
+    statut, brut, segments, fichier, appels = _creer_et_lire(
+        monkeypatch, _MARQUEUR_SILENCE, True, "tok-ms-2", "silence-seul.webm")
+    assert statut == "a_transcrire", statut
+    assert brut == _MARQUEUR_SILENCE
+    assert segments == [fichier]
+    assert appels == 0
+
+
+def test_transcript_de_seuls_marqueurs_sans_audio_reste_a_traiter(monkeypatch):
+    """Jumeau (vert sur HEAD) : pin de l'invariant de `_enregistrer_libre_direct` — sans audio, un
+    texte tout-marqueur reste `a_traiter` (sinon bloqué sans reprise possible)."""
+    # P1: condition qui ignore `a_audio` (le tout-marqueur sans audio passerait `a_transcrire`)
+    for k, texte in enumerate((_MARQUEURS_SEGMENT, _MARQUEUR_SILENCE)):
+        statut, brut, segments, _fichier, appels = _creer_et_lire(
+            monkeypatch, texte, False, "tok-ms-3%d" % k, "")
+        assert statut == "a_traiter", statut
+        assert brut == texte and segments == [] and appels == 1
+
+
+def test_texte_reel_plus_marqueurs_avec_audio_reste_a_traiter_texte_intact(monkeypatch):
+    """Jumeau (vert sur HEAD) : de la parole transcrite + des marqueurs n'est pas un texte vide."""
+    # P1: sur-nettoyage / `utile` calculé sur le texte entier au lieu du texte nettoyé
+    for k, marqueurs in enumerate((_MARQUEURS_SEGMENT, _MARQUEUR_SILENCE)):
+        texte = "Bonjour.\n\n" + marqueurs + "\n\nMerci."
+        statut, brut, segments, fichier, appels = _creer_et_lire(
+            monkeypatch, texte, True, "tok-ms-4%d" % k, "mixte%d.webm" % k)
+        assert statut == "a_traiter", statut
+        assert brut == texte                           # marqueurs et parole : stockés tels quels
+        assert segments == [fichier] and appels == 1

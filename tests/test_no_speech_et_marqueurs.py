@@ -172,6 +172,131 @@ def test_strip_segment_markers_marqueurs_seuls_donne_vide() -> None:
     assert strip_segment_markers(text).strip() == ""
 
 
+# --- Story 2.3 (AC2.3.3) : marqueur de plage de silence « ‖ [N min sans parole détectée] » ---
+# Le glyphe est TOUJOURS écrit en échappement (jamais littéral) : U+2016, présent dans DejaVu,
+# Arial et Segoe UI (⏸ ne l'est pas). Grammaire pinnée des deux côtés : glyphe, une espace, `[`,
+# libellé sans `]`/CR/LF, `]`. Ces textes ne contiennent AUCUN `⚠` : la garde historique
+# `"⚠" not in text` (ai_common.py:202) sortait avant le motif.
+GLYPHE_SILENCE = "‖"
+
+
+def _marqueur_silence(libelle: str = "3 min sans parole détectée") -> str:
+    return GLYPHE_SILENCE + " [" + libelle + "]"
+
+
+def test_strip_retire_marqueur_silence() -> None:
+    # P1: garde `"⚠" not in text` conservée dans strip_segment_markers (le marqueur sans ⚠ n'est jamais retiré)
+    text = "Bonjour.\n\n" + _marqueur_silence() + "\n\nMerci."
+    assert strip_segment_markers(text) == "Bonjour.\n\nMerci."   # frontière de paragraphe gardée
+
+
+def test_strip_retire_marqueur_silence_crlf() -> None:
+    # P1: garde `"⚠" not in text` conservée dans strip_segment_markers
+    text = "Bonjour.\r\n\r\n" + _marqueur_silence() + "\r\n\r\nMerci."
+    assert strip_segment_markers(text) == "Bonjour.\n\nMerci."
+
+
+def test_strip_marqueur_silence_seul_donne_vide() -> None:
+    # P1: motif élargi SANS élargir la garde (ou l'inverse) : le marqueur seul survit
+    assert strip_segment_markers(_marqueur_silence()) == ""
+    assert strip_segment_markers(_marqueur_silence("12 min sans parole détectée") + "\n\n"
+                                 + _marqueur_silence("13 min sans parole détectée")) == ""
+
+
+@pytest.mark.parametrize("libelle", [
+    "silence : 12 min", "1 min sans parole détectée", "125 min sans parole détectée", "pause",
+])
+def test_strip_marqueur_silence_libelle_variable(libelle: str) -> None:
+    """Le libellé n'est PAS ancré : l'utilisateur peut le changer sans toucher au serveur."""
+    # P1: motif ancré sur « sans parole détectée » (libellé figé dans l'expression régulière)
+    text = "Avant.\n\n" + _marqueur_silence(libelle) + "\n\nAprès."
+    assert strip_segment_markers(text) == "Avant.\n\nAprès."
+
+
+def test_strip_marqueur_silence_et_ancien_marqueur_melanges() -> None:
+    """Nouveau ET ancien marqueur dans le même texte : les deux familles sont retirées."""
+    # P1: motif réduit à la seule famille `⚠ [segment` (ou à la seule famille `‖`)
+    text = ("A.\n\n⚠ [segment 3 non transcrit — relance possible]\n\n"
+            + _marqueur_silence("5 min sans parole détectée") + "\n\nB.\n\n"
+            "⚠ [segment 7 abandonné — audio perdu]\n\n" + _marqueur_silence("1 min sans parole détectée"))
+    assert strip_segment_markers(text) == "A.\n\nB."
+
+
+def test_strip_ancien_marqueur_toujours_retire_sans_nouveau() -> None:
+    """Jumeau (vert sur HEAD) : l'élargissement du motif ne régresse pas les anciens marqueurs."""
+    # P1: motif remplacé au lieu d'être élargi (les `⚠ [segment …` ne sont plus retirés)
+    text = "A.\n\n⚠ [segment 3 non transcrit (aucune parole détectée) — relance possible]\n\nB."
+    assert strip_segment_markers(text) == "A.\n\nB."
+
+
+@pytest.mark.parametrize("text", [
+    "On a fait une pause " + GLYPHE_SILENCE + " puis on a repris.",                       # glyphe sans crochets
+    "Il y a eu un silence de trois minutes, puis [silence] et un [blanc] dans le débit.",  # mot et crochets seuls
+    "Parole " + GLYPHE_SILENCE + " [début\nfin] suite.",                                  # libellé sur deux lignes
+    "Parole " + GLYPHE_SILENCE + " [début\r\nfin] suite.",
+    "Du texte avec des crochets légitimes [et leur contenu] et le mot silence.",
+])
+def test_strip_preserve_ce_qui_n_est_pas_un_marqueur(text: str) -> None:
+    """Négatifs (verts sur HEAD, ils bornent le sur-nettoyage) : sans glyphe + crochets sur UNE
+    ligne, ce n'est pas un marqueur, et le texte revient STRICTEMENT inchangé."""
+    # P1: motif trop large (glyphe seul, ou « silence » entre crochets, ou libellé multi-lignes)
+    assert strip_segment_markers(text) == text
+
+
+def test_extract_turns_najoute_jamais_les_marqueurs_de_silence_au_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # P1: garde `"⚠" not in text` conservée : le marqueur de silence atteint le prompt du modèle
+    prompts: list[str] = []
+
+    def fake_call_ai_json(system, prompt, schema, json_hint, **kwargs):
+        prompts.append(prompt)
+        return {
+            "turns": [{"interlocuteur": "Consultant·e", "question": "", "remarque": "Vraie matière."}],
+            "identite": {"interviewee_name": "", "interviewee_role": "", "interviewee_entity": ""},
+        }
+
+    monkeypatch.setattr(interview_libre_extract_ai, "call_ai_json", fake_call_ai_json)
+    interview_libre_extract_ai.extract_turns_from_text(
+        "Bonjour, on démarre.\n\n" + _marqueur_silence("95 min sans parole détectée")
+        + "\n\nMerci pour ce partage."
+    )
+    assert prompts, "l'extraction n'a fait aucun appel IA"
+    for prompt in prompts:
+        assert GLYPHE_SILENCE not in prompt
+        assert "sans parole détectée" not in prompt
+
+
+def test_extract_turns_transcription_100_pourcent_marqueurs_de_silence_erreur_explicite(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # P1: garde `"⚠" not in text` conservée : un texte réduit à des marqueurs de silence part à l'IA
+    monkeypatch.setattr(
+        interview_libre_extract_ai, "call_ai_json",
+        lambda *a, **k: pytest.fail("aucun appel IA attendu sur un texte sans contenu"),
+    )
+    with pytest.raises(interview_libre_extract_ai.InterviewLibreExtractAIError) as exc_info:
+        interview_libre_extract_ai.extract_turns_from_text(
+            _marqueur_silence("30 min sans parole détectée") + "\n\n"
+            + _marqueur_silence("31 min sans parole détectée")
+        )
+    assert "marqueurs" in str(exc_info.value)
+
+
+def test_extract_answers_transcription_100_pourcent_marqueurs_de_silence_erreur_explicite(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # P1: garde `"⚠" not in text` conservée (même défaut côté mode structuré)
+    monkeypatch.setattr(
+        interview_extract_ai, "call_ai_json",
+        lambda *a, **k: pytest.fail("aucun appel IA attendu sur un texte sans contenu"),
+    )
+    questions = [SimpleNamespace(id=1, label="Quelles frictions ?")]
+    with pytest.raises(interview_extract_ai.InterviewExtractAIError) as exc_info:
+        interview_extract_ai.extract_answers_from_text(questions, _marqueur_silence("2 min sans parole détectée"))
+    assert "marqueurs" in str(exc_info.value)
+
+
 def test_extract_turns_najoute_jamais_les_marqueurs_au_prompt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
