@@ -47,6 +47,13 @@
      indéfini à l'appel — TypeError au premier segment, pas au chargement.
      Testé par tests/test_rec_retry_chargement.py. #}
   <script src="/static/rec_retry.js"></script>
+  {# Même règle de chargement, et pour la même raison : `window.recNiveau`
+     (décision « niveau plat », Story 2.3) est lu par le <script> inline de
+     record_libre.html dès l'analyse du <body> (création du veilleur). Avec
+     `defer` il serait indéfini à cet appel : ReferenceError qui couperait l'IIFE
+     de configuration de l'écran. Pur : aucun DOM à l'exécution.
+     Testé par tests/test_rec_niveau_chargement_execution.py. #}
+  <script src="/static/rec_niveau.js"></script>
 </head>
 <body>
   {% if est_mode_demo(request) %}

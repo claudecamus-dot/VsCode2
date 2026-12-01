@@ -309,3 +309,46 @@ out.autre = jouer(x, rep(10, -61)).filter(y => y.plat).length;
     assert r["apres_reset"] == {"plat": False, "minutes": 0}
     assert r["premier"] == 359, "après reset() la fenêtre doit se remplir entièrement avant le plat"
     assert r["autre"] == 0
+
+
+def test_trou_apres_etat_plat_rend_plat_faux_et_change_vrai() -> None:
+    """P-a (contrat § 8) : un trou > TROU_MAX_MS qui remet à zéro un état PLAT rend `change: true` sur ce
+    tick (sinon l'écran, qui ne redessine qu'aux bascules, garderait une alerte périmée)."""
+    # P1: `change` calculé après le reset du trou (change faux, alerte périmée à l'écran)
+    r = _niveau("""
+const v = N.creer();
+jouer(v, rep(400, -61));
+out.avant = v.etat();
+out.apres_trou = v.niveau(-61, T0 + 250 * 399 + 6000);
+out.etat = v.etat();
+const w = N.creer();
+jouer(w, rep(400, -61));
+w.reset();
+out.apres_reset = w.niveau(-61, T0 + 250 * 400);
+""")
+    assert r["avant"]["plat"] is True
+    assert r["apres_trou"] == {"plat": False, "change": True, "minutes": 0}
+    assert r["etat"] == {"plat": False, "minutes": 0}
+    assert r["apres_reset"] == {"plat": False, "change": False, "minutes": 0}, "après reset() on compare à l'état vidé"
+
+
+def test_tick_ignore_rend_plat_et_minutes_inchanges_sans_rien_mettre_a_jour() -> None:
+    """P-b (contrat § 8) : un tick ignoré rend `{ plat, change: false, minutes }` du dernier tick compté et
+    ne met à jour ni la fenêtre ni `dernierTMs` (un tick valide juste après un `tMs` rejeté compte)."""
+    # P1: tick ignoré rendu avec `minutes: 0` / `plat: false` en dur ; `dernierTMs` mis à jour par un tick rejeté
+    r = _niveau("""
+const v = N.creer();
+const rs = jouer(v, rep(500, -61));
+const dernier = rs[499];
+const t = T0 + 250 * 499;
+out.dernier = dernier;
+out.nan = v.niveau(NaN, t + 250);
+out.chaine = v.niveau('-61', t + 250);
+out.passe = v.niveau(-61, t);
+out.futur_rejete = v.niveau(Infinity, t + 100000);       // rejeté : ne doit PAS avancer dernierTMs (sinon trou)
+out.suivant = v.niveau(-61, t + 250);
+""")
+    assert r["dernier"]["plat"] is True and r["dernier"]["minutes"] >= 1
+    for cle in ("nan", "chaine", "passe", "futur_rejete"):
+        assert r[cle] == {"plat": True, "change": False, "minutes": r["dernier"]["minutes"]}, cle
+    assert r["suivant"]["plat"] is True and r["suivant"]["change"] is False, "un tick rejeté a avancé dernierTMs"
