@@ -187,7 +187,9 @@ def ollama_chunk_max_words() -> int:
 #   « ⚠ [segment <N> non transcrit — relance possible] » (en attente de relance)
 #   et « ⚠ [segment <N> abandonné — audio perdu] » (porte de sortie explicite,
 #   2026-08-31 — vérifié couvert par ce même motif lors de la revue R3-m6).
-_SEGMENT_MARKER_RE = re.compile(r"⚠ ?\[segment[^\]\n]*\]")
+# Deux familles retirées : l'ancienne « ⚠ [segment…] » (toujours retirée) et les
+# silences « \u2016 [… sans parole détectée] » (glyphe U+2016, Story 2.3).
+_SEGMENT_MARKER_RE = re.compile(r"(?:⚠ ?\[segment|\u2016 ?\[)[^\]\n]*\]")
 
 
 def strip_segment_markers(text: str) -> str:
@@ -199,7 +201,7 @@ def strip_segment_markers(text: str) -> str:
     le retrait sont repliées pour ne pas fabriquer de paragraphes creux — la
     structure de paragraphes (frontières de `chunk_text_by_paragraph`) est
     préservée pour le reste."""
-    if not text or "⚠" not in text:
+    if not text or not _SEGMENT_MARKER_RE.search(text):
         return text
     cleaned = _SEGMENT_MARKER_RE.sub("", text)
     cleaned = re.sub(r"[ \t]+(\r?\n)", r"\1", cleaned)

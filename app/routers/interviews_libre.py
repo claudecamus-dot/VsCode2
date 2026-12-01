@@ -33,7 +33,7 @@ from ..models import (
     Mission,
 )
 from ..services import audio_transcribe, mission_backups
-from ..services.ai_common import au_fond
+from ..services.ai_common import au_fond, strip_segment_markers
 from ..services.interview_libre_extract_ai import (
     InterviewLibreExtractAIError,
     generate_repartition_from_turns,
@@ -302,7 +302,10 @@ def _enregistrer_libre_direct(
     jeton = normaliser_jeton(session_token) or uuid.uuid4().hex
     texte = transcript.strip()
     a_audio, manquantes = _etat_audio(mission, identity, max(0, audio_attendu))
-    sans_texte = not texte or (transcription_incomplete and a_audio)
+    # Un texte fait de seuls marqueurs (échec / silence) n'est pas de la matière :
+    # avec audio serveur, la reprise repart de l'audio ; `texte` reste stocké tel quel.
+    utile = bool(strip_segment_markers(texte).strip())
+    sans_texte = not texte or ((transcription_incomplete or not utile) and a_audio)
     if sans_texte:
         tranches = manquantes
     else:
