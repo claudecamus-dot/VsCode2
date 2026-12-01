@@ -1,0 +1,283 @@
+"""Story 2.3 (AC2.3.1, AC2.3.4) -- l'alerte « voix manquante » née du NIVEAU mesuré dans le navigateur, et la
+case « Entretien à distance » mémorisée. Tout est prouvé par EXÉCUTION du JS réel de `record_libre.html`
+(jamais de recherche de texte dans le template).
+
+Deux harnais, tous deux existants : le bac de `test_alerte_no_speech_s21` (fonctions `majTitre`,
+`rendreAlerte`… extraites par leur NOM — réutilisé par import) et le script inline ENTIER de
+`_harnais_ordre_js.jouer_ecran`. Le harnais s21 est PERMISSIF (un nom inconnu est une doublure TRUTHY, pas
+une ReferenceError) : chaque état neuf y a donc des stubs explicites faux/null (commit 1), UN test négatif
+(`test_S_faux_alerte_masquee`) et un test de gel des identifiants.
+"""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+try:
+    from _harnais_ordre_js import jouer_ecran
+    from test_alerte_no_speech_s21 import PARTAGE, PREFIXE, TITRE, _scenario
+    from test_repartition_live import _bloc, _sans_commentaires
+except ImportError:  # pragma: no cover
+    from tests._harnais_ordre_js import jouer_ecran
+    from tests.test_alerte_no_speech_s21 import PARTAGE, PREFIXE, TITRE, _scenario
+    from tests.test_repartition_live import _bloc, _sans_commentaires
+
+RACINE = Path(__file__).resolve().parent.parent
+LIBRE = RACINE / "app" / "templates" / "interviews" / "record_libre.html"
+REC_NIVEAU = RACINE / "app" / "static" / "rec_niveau.js"
+S21 = Path(__file__).with_name("test_alerte_no_speech_s21.py")
+GELES = ("niveauPlat", "niveauMinutes", "plageSilence", "veilleurNiveau", "marquerSilence", "memoriserDistance")
+
+
+# --------------------------------------------------------------------------- #
+# Alerte de niveau : états, priorités, textes (harnais s21, `rendreAlerte` / `majTitre` RÉELLES)
+# --------------------------------------------------------------------------- #
+def test_alerte_niveau_sans_verdict_serveur() -> None:
+    """`niveauPlat` vrai : l'alerte `muet` s'affiche SANS aucun verdict serveur (`noSpeechActive` reste faux),
+    préfixe d'onglet compris, UNE seule écriture dans la région role=alert, durée en minutes mesurées."""
+    # P1: alerte seulement sur verdict serveur (`niveauPlat` ignoré par rendreAlerte / majTitre)
+    r = _scenario("""
+jouer('niveauPlat = true; niveauMinutes = 2; rendreAlerte();');
+out.alerte = { cache: el('b').hidden, titre: titre(), texte: el('t').textContent, duree: el('d').textContent,
+               serie: jouer('noSpeechStreak'), actif: jouer('noSpeechActive'), ecritures };
+jouer('niveauMinutes = 3; rendreAlerte();');                      // la duree avance, le noeud role=alert n'est pas reecrit
+out.suite = { duree: el('d').textContent, ecritures };
+jouer('niveauPlat = false; niveauMinutes = 0; rendreAlerte();');
+out.fin = { cache: el('b').hidden, titre: titre(), texte: el('t').textContent };
+""")
+    a = r["alerte"]
+    assert a["cache"] is False, "niveauPlat vrai n'affiche pas l'alerte (bandeau resté caché)"
+    assert a["titre"] == PREFIXE + TITRE                       # préfixe d'onglet « ⚠ Micro muet — »
+    assert "Aucune parole détectée" in a["texte"] and "Vérifie le micro" in a["texte"]
+    assert a["serie"] == 0 and a["actif"] is False, "aucun verdict serveur ne doit être nécessaire"
+    assert a["duree"] == "Silence depuis ~2 min.", a["duree"]
+    assert a["ecritures"] == 1
+    assert r["suite"] == {"duree": "Silence depuis ~3 min.", "ecritures": 1}   # même clé : pas de 2e annonce
+    assert r["fin"] == {"cache": True, "titre": TITRE, "texte": ""}
+
+
+def test_S_faux_alerte_masquee() -> None:
+    """Négatif (vert sur HEAD) : `niveauPlat` faux / `niveauMinutes` 0 EXPLICITES -> bandeau caché, titre
+    intact. Sans lui, un stub oublié (doublure truthy du harnais permissif) passerait inaperçu."""
+    # P1: initialisation de `niveauPlat` retirée ou inversée (alerte affichée sans aucun niveau plat)
+    r = _scenario("""
+jouer('niveauPlat = false; niveauMinutes = 0; rendreAlerte();');
+out = { cache: el('b').hidden, titre: titre(), texte: el('t').textContent,
+        plat: jouer('niveauPlat'), minutes: jouer('niveauMinutes') };
+""")
+    assert r == {"cache": True, "titre": TITRE, "texte": "", "plat": False, "minutes": 0}
+    r = _scenario("""
+jouer('niveauPlat = false; niveauMinutes = 0;'); muet(2);
+out = { cache: el('b').hidden, titre: titre() };
+""")
+    assert r == {"cache": False, "titre": PREFIXE + TITRE}      # le verdict serveur seul alerte toujours
+
+
+def test_priorite_partage_puis_niveau_puis_serveur_une_seule_annonce() -> None:
+    # P1: clé `niveau` distincte de `muet` (double annonce) ; partage perdu qui ne prime plus ; niveau ignoré une fois muet actif
+    r = _scenario("""
+jouer('niveauPlat = true; niveauMinutes = 2; rendreAlerte();');   // le niveau d'abord, sans verdict serveur
+out.niveau = { cache: el('b').hidden, titre: titre(), ecritures };
+muet(2);                                                         // le verdict serveur arrive ENSUITE : meme cle, meme texte
+out.serveur = { titre: titre(), duree: el('d').textContent, ecritures };
+partage_perdu();                                                 // le partage perdu PRIME sur les deux
+out.partage = { titre: titre(), texte: el('t').textContent, ecritures };
+""")
+    assert r["niveau"] == {"cache": False, "titre": PREFIXE + TITRE, "ecritures": 1}
+    assert r["serveur"]["titre"] == PREFIXE + TITRE
+    assert r["serveur"]["ecritures"] == 1, "même clé `muet` pour le niveau ET le verdict serveur : pas de double annonce"
+    assert r["serveur"]["duree"] == "Silence depuis ~2 min (2 segments).", "les deux : le texte existant"
+    assert r["partage"]["titre"] == PARTAGE + TITRE and "partage du son" in r["partage"]["texte"]
+    assert r["partage"]["ecritures"] == 2
+
+
+def test_source_avertie_garde_la_priorite_sur_le_niveau() -> None:
+    """`sourceAvert` (« micro coupé ») reste la cause précise ; le niveau reprend la main quand elle disparaît."""
+    # P1: garde `&& !sourceAvert` retirée de la clé `muet` (le niveau écrase la cause précise)
+    r = _scenario("""
+jouer("sourceAvert = 'SOURCE COUPEE'; alerteKind = null; niveauPlat = true; niveauMinutes = 3; rendreAlerte();");
+out.source = { cache: el('b').hidden, titre: titre(), texte: el('t').textContent };
+jouer("sourceAvert = ''; alerteKind = null; rendreAlerte();");
+out.niveau = { cache: el('b').hidden, titre: titre(), texte: el('t').textContent };
+""")
+    assert r["source"] == {"cache": False, "titre": TITRE, "texte": "SOURCE COUPEE"}
+    assert r["niveau"]["cache"] is False and r["niveau"]["titre"] == PREFIXE + TITRE
+    assert "Aucune parole détectée" in r["niveau"]["texte"], "le niveau plat doit reprendre la main sans la source"
+
+
+def test_textes_de_duree_niveau_serveur_ou_les_deux() -> None:
+    # P1: texte de durée du niveau remplace celui du verdict serveur quand les deux sont vrais (ou l'inverse)
+    r = _scenario("""
+jouer('niveauPlat = true; niveauMinutes = 7; rendreAlerte();');
+out.niveau_seul = el('d').textContent;
+jouer('niveauPlat = false; niveauMinutes = 0; rendreAlerte();');
+muet(2);
+out.serveur_seul = el('d').textContent;
+jouer('niveauPlat = true; niveauMinutes = 7; rendreAlerte();');
+out.les_deux = el('d').textContent;
+""")
+    assert r["niveau_seul"] == "Silence depuis ~7 min."
+    assert r["serveur_seul"] == "Silence depuis ~2 min (2 segments)."       # texte EXISTANT inchangé
+    assert r["les_deux"] == "Silence depuis ~2 min (2 segments)."
+
+
+def test_identifiants_geles_presents_dans_les_stubs_du_harnais_s21() -> None:
+    """Gel (vert sur HEAD) : chaque identifiant gelé du contrat figure parmi les stubs neutres de
+    `Object.assign(bac, …)` de test_alerte_no_speech_s21 — le harnais est permissif, un stub oublié ne se verrait pas."""
+    # P1: stub d'un état neuf retiré du harnais s21 (le nom redevient une doublure truthy)
+    src = S21.read_text(encoding="utf-8")
+    debut = src.index("Object.assign(bac, {")
+    bloc = src[debut: src.index("});", debut)]
+    manquants = [n for n in GELES if not re.search(r"\b%s\s*:" % n, bloc)]
+    assert manquants == [], "identifiants gelés sans stub dans le harnais s21 : %s" % manquants
+
+
+def _crochet_niveau() -> str:
+    """Le VRAI callback `niveau: function (dbfs, tMs) {…}` de `i2dAudioSource.on({…})`, extrait du template."""
+    src = _sans_commentaires(LIBRE.read_text(encoding="utf-8"))
+    m = re.search(r"\bniveau\s*:\s*function\s*\(([^)]*)\)", src)
+    assert m, "le crochet `niveau` n'est pas câblé dans i2dAudioSource.on({…}) de record_libre.html"
+    return "(function (%s) %s)" % (m.group(1), _bloc(src, m.start()))
+
+
+def test_niveau_reel_appele_par_le_vrai_code_inline() -> None:
+    """Le VRAI `rec_niveau.js` (require) alimenté par le VRAI callback `niveau` extrait de l'écran : 360 ticks
+    de plancher à -61 dBFS -> alerte visible, préfixe d'onglet, une seule écriture ; les ticks hors
+    enregistrement sont ignorés ; de la parole forte lève l'alerte."""
+    # P1: callback non câblé / ticks pris en compte hors enregistrement / rendreAlerte jamais appelée sur la bascule
+    corps = """
+global.window = global.window || {};
+const NIVEAU = require(__MODULE__);
+Object.assign(bac, { veilleurNiveau: NIVEAU.creer() });
+const cb = jouer(__CROCHET__);
+const tick = (db, k) => cb(db, 1000 + 250 * k);
+jouer('recordingActive = false');
+for (let k = 0; k < 400; k++) tick(-61, k);                        // hors enregistrement : ignores
+out.hors_enregistrement = { cache: el('b').hidden, titre: titre() };
+jouer('recordingActive = true');
+for (let k = 0; k < 359; k++) tick(-61, 400 + k);
+out.avant = { cache: el('b').hidden, titre: titre(), ecritures };
+tick(-61, 759);                                                    // le 360e tick valide : la fenetre est pleine
+out.plat = { cache: el('b').hidden, titre: titre(), texte: el('t').textContent, duree: el('d').textContent,
+             ecritures, serie: jouer('noSpeechStreak'), plat: jouer('niveauPlat'), minutes: jouer('niveauMinutes') };
+for (let k = 760; k < 885; k++) tick(-61, k);                      // jusqu'a la 2e minute de plat
+out.minute2 = { duree: el('d').textContent, ecritures };
+for (let k = 885; k < 895; k++) tick(-30, k);                      // 10 ticks de parole forte : fin du plat (>= -47 dBFS)
+out.fin = { cache: el('b').hidden, titre: titre(), plat: jouer('niveauPlat') };
+""".replace("__MODULE__", json.dumps(str(REC_NIVEAU))).replace("__CROCHET__", json.dumps(_crochet_niveau()))
+    r = _scenario(corps)
+    assert r["hors_enregistrement"] == {"cache": True, "titre": TITRE}, "un tick hors enregistrement est ignoré"
+    assert r["avant"] == {"cache": True, "titre": TITRE, "ecritures": 0}, "pas d'alerte avant 360 ticks valides"
+    p = r["plat"]
+    assert p["cache"] is False and p["titre"] == PREFIXE + TITRE and p["ecritures"] == 1, p
+    assert "Vérifie le micro" in p["texte"] and p["duree"] == "Silence depuis ~1 min."
+    assert p["serie"] == 0 and p["plat"] is True and p["minutes"] == 1
+    assert r["minute2"] == {"duree": "Silence depuis ~2 min.", "ecritures": 1}
+    assert r["fin"] == {"cache": True, "titre": TITRE, "plat": False}
+
+
+# --------------------------------------------------------------------------- #
+# AC2.3.4 : « Entretien à distance » mémorisée (script inline ENTIER, VRAI rec_draft.js, stockage simulé)
+# --------------------------------------------------------------------------- #
+_AVANT = r"""
+const appels = []; let tabActif = false, resoudreShare = null;
+bac.i2dAudioSource = { on: function () {}, supported: function () { return true; },
+  tabActive: function () { return tabActif; }, release: function () {},
+  acquire: function (a) { appels.push(['acquire', a]); return new Promise(function () {}); },
+  preflightMic: function () { appels.push(['preflightMic']); return new Promise(function () {}); },
+  shareTab: function () { appels.push(['shareTab']); return new Promise(function (ok) { resoudreShare = ok; }); } };
+el('rec-remote-mode').checked = false;
+bac.localStorage = g.window.localStorage;       // `localStorage` nu ET `window.localStorage` : le MEME magasin
+__STOCKAGE__
+"""
+_APRES = r"""
+async function tick() { for (let i = 0; i < 30; i++) await Promise.resolve(); }
+(async () => {
+  const out = { erreur: erreur };
+  __SCENARIO__
+  console.log(JSON.stringify(out));
+})();
+"""
+_LECTURE = """
+out.coche = el('rec-remote-mode').checked; out.panneau_cache = el('rec-remote-panel').hidden; out.appels = appels.slice();
+"""
+
+
+def _ecran(stockage: str, scenario: str) -> dict:
+    return jouer_ecran(LIBRE, avant=_AVANT.replace("__STOCKAGE__", stockage),
+                       apres=_APRES.replace("__SCENARIO__", scenario))
+
+
+def test_case_distance_memorisee() -> None:
+    """Clé `i2d:rec-a-distance` ('1' / '0') : relue AVANT `refreshSource()` (le panneau suit la case) et SANS
+    rejouer `change` (qui demanderait le micro au chargement) ; écrite au `change` ET à l'assignation
+    programmatique du partage réussi (qui ne déclenche pas `change`)."""
+    # P1: relecture supprimée / jouée après refreshSource() / clé renommée d'un seul côté / écriture au change seulement
+    coche = _ecran("store['i2d:rec-a-distance'] = '1';", _LECTURE)
+    assert coche["erreur"] is None, coche["erreur"]
+    assert coche["coche"] is True, "la case « à distance » n'est pas restaurée depuis i2d:rec-a-distance"
+    assert coche["panneau_cache"] is False, "relue APRÈS refreshSource() : le panneau resterait replié"
+    assert coche["appels"] == [], "la restauration ne doit pas rejouer `change` (micro demandé au chargement)"
+    decoche = _ecran("store['i2d:rec-a-distance'] = '0';", _LECTURE)
+    assert decoche["coche"] is False and decoche["panneau_cache"] is True and decoche["appels"] == []
+    neuf = _ecran("", _LECTURE)
+    assert neuf["coche"] is False and neuf["panneau_cache"] is True       # défaut : case décochée
+    ecriture = _ecran("", r"""
+const cb = el('rec-remote-mode');
+cb.checked = true; cb._on.change(); out.apres_coche = store['i2d:rec-a-distance'];
+cb.checked = false; cb._on.change(); out.apres_decoche = store['i2d:rec-a-distance'];
+cb.checked = false; delete store['i2d:rec-a-distance'];
+el('rec-share-tab')._on.click();                   // partage reussi : `remoteModeEl.checked = true` SANS evenement change
+resoudreShare({}); await tick();
+out.apres_partage = store['i2d:rec-a-distance']; out.coche_apres_partage = cb.checked;
+""")
+    assert ecriture["erreur"] is None, ecriture["erreur"]
+    assert ecriture["apres_coche"] == "1" and ecriture["apres_decoche"] == "0"
+    assert ecriture["coche_apres_partage"] is True and ecriture["apres_partage"] == "1", \
+        "l'assignation programmatique du partage réussi n'est pas mémorisée"
+
+
+def test_stockage_qui_leve_case_decochee() -> None:
+    """Navigation privée / stockage indisponible : AUCUNE erreur, case décochée — mais l'écran a bien ESSAYÉ
+    de lire la CLÉ `i2d:rec-a-distance` (au chargement) et de l'écrire (au changement) : la tolérance est un
+    try/catch, pas une absence d'accès (le brouillon lit déjà d'autres clés : on ne compte que la bonne)."""
+    # P1: retrait du try/catch autour de la lecture ou de l'écriture du stockage
+    r = _ecran("""
+const acces = { lues: [], ecrites: [] };
+g.window.localStorage.getItem = function (k) { acces.lues.push(k); throw new Error('SecurityError'); };
+g.window.localStorage.setItem = function (k) { acces.ecrites.push(k); throw new Error('QuotaExceededError'); };
+""", """
+out.coche = el('rec-remote-mode').checked; out.panneau_cache = el('rec-remote-panel').hidden;
+out.lues = acces.lues.slice();
+const cb = el('rec-remote-mode'); cb.checked = true;
+try { cb._on.change(); out.change_leve = false; } catch (e) { out.change_leve = e.message; }
+out.ecrites = acces.ecrites.slice();
+""")
+    assert r["erreur"] is None, "le stockage qui lève a fait échouer le chargement : %s" % r["erreur"]
+    assert "i2d:rec-a-distance" in r["lues"], "l'écran ne consulte pas la clé i2d:rec-a-distance au chargement"
+    assert r["coche"] is False and r["panneau_cache"] is True
+    assert r["change_leve"] is False, "le `change` ne doit pas lever quand le stockage lève"
+    assert "i2d:rec-a-distance" in r["ecrites"], "l'écran n'écrit pas la préférence au changement"
+
+
+def test_cocher_garde_condition_de_demarrage() -> None:
+    """Case restaurée cochée : le démarrage reste conditionné à la piste d'onglet (ou à la dérogation explicite)."""
+    # P1: la restauration ou la mémorisation court-circuite sourceReady() (démarrage possible sans onglet capté)
+    r = _ecran("store['i2d:rec-a-distance'] = '1';", r"""
+const acquis = () => appels.filter(a => a[0] === 'acquire').map(a => a[1]);
+const demarrer = async () => { el('rec-start')._on.click(); await tick(); };
+out.coche = el('rec-remote-mode').checked;
+await demarrer();                                            // aucun onglet capte : refuse
+out.sans_onglet = { acquis: acquis(), statut: el('rec-status').textContent };
+tabActif = true; await demarrer();                           // onglet capte : demarre en mode distant
+out.avec_onglet = acquis();
+tabActif = false; el('rec-remote-bypass')._on.click(); await demarrer();   // derogation explicite : micro seul
+out.derogation = acquis();
+""")
+    assert r["erreur"] is None, r["erreur"]
+    assert r["coche"] is True, "la case n'est pas restaurée cochée : le scénario ne teste rien"
+    assert r["sans_onglet"]["acquis"] == [], "démarrage possible SANS piste d'onglet (condition de démarrage perdue)"
+    assert "pas encore capté" in r["sans_onglet"]["statut"]
+    assert r["avec_onglet"] == [True]
+    assert r["derogation"] == [True, False]
