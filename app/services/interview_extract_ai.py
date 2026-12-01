@@ -198,8 +198,8 @@ def extract_answers_from_text(questions, text: str) -> dict[int, dict]:
     cleaned = strip_segment_markers(text)
     if not cleaned.strip():
         raise InterviewExtractAIError(
-            "La transcription ne contient que des marqueurs de segments en échec "
-            "(« ⚠ [segment perdu…] ») — aucun contenu exploitable."
+            "La transcription ne contient que des marqueurs (segments en échec « ⚠ [segment …] » "
+            "ou silences « \u2016 [… sans parole détectée] ») — aucun contenu exploitable."
         )
     text = cleaned
 

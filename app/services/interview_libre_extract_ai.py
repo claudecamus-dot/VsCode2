@@ -293,8 +293,8 @@ def extract_turns_from_text(text: str) -> dict:
     cleaned = strip_segment_markers(text)
     if not cleaned.strip():
         raise InterviewLibreExtractAIError(
-            "La transcription ne contient que des marqueurs de segments en échec "
-            "(« ⚠ [segment perdu…] ») — aucun contenu exploitable."
+            "La transcription ne contient que des marqueurs (segments en échec « ⚠ [segment …] » "
+            "ou silences « \u2016 [… sans parole détectée] ») — aucun contenu exploitable."
         )
     text = cleaned
 
