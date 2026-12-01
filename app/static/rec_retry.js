@@ -236,7 +236,16 @@
       + 'l’enregistrement n’est pas perdu';
   }
 
+  // Story 2.3 (AC2.3.3) : marqueur d'une plage de silence. Producteur UNIQUE du motif, figé par
+  // tests/test_contrat_marqueur_silence.py contre le nettoyeur serveur. Glyphe en ÉCHAPPEMENT.
+  var GLYPHE_SILENCE = '\u2016';
+  function marqueurSilence(minutes) {
+    return GLYPHE_SILENCE + ' [' + minutes + ' min sans parole détectée]';
+  }
+
   window.recRetryPlan = Object.freeze({
+    GLYPHE_SILENCE: GLYPHE_SILENCE,
+    marqueurSilence: marqueurSilence,
     raisonMarqueur: raisonMarqueur,
     marqueurPerdu: marqueurPerdu,
     decisionDelaiDepasse: decisionDelaiDepasse,
