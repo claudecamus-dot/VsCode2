@@ -3,7 +3,8 @@
 - Date : 2026-12-02
 - Statut : accepté (arbitrages de l'utilisateur du 2026-12-01, salle atelier-dev
   de la Story 2.3 : règle R5 ; arbitrages du 2026-12-02, revue de la Story 2.3,
-  § B et § G : horloge Worker, contexte suspendu)
+  § B et § G : horloge Worker, contexte suspendu ; re-revue du 2026-12-02, RR-1 :
+  rafale du worker regroupée)
 - Périmètre : `app/static/rec_niveau.js` (décision), `app/static/rec_audio_source.js`
   (mesure), `app/static/rec_horloge_mesure.js` (horloge de la mesure),
   `app/templates/base.html` (chargement). Revient sur l'en-tête de
@@ -78,16 +79,44 @@ mesurer un niveau exige un AnalyserNode, donc un contexte.
    Le palier de 1 tick/min n'a pas été observé en 9 min (cause non établie).
    Protocole : la page envoie au worker UN message, la période (`recNiveau.TICK_MS`
    si le module est chargé, sinon 250 ms, lue au démarrage de la mesure) ; le worker
-   poste alors un message par période, et chaque message déclenche sur la page la
-   MÊME lecture qu'avant (garde `running`, `getFloatTimeDomainData`, dBFS, crochet).
+   poste alors un message par période, et chaque message accepté (rafale regroupée,
+   ci-dessous) déclenche sur la page la MÊME lecture qu'avant (garde `running`,
+   `getFloatTimeDomainData`, dBFS, crochet).
    La règle R5 garde sa lettre (360 ticks × 250 ms). Repli, échec ouvert, sur
    `setInterval(lecture, période)` dans trois cas : `Worker` absent, constructeur
    qui lève, événement `error` du worker (404, refus CSP : un échec de chargement
    n'arrive qu'en asynchrone). Jamais deux horloges : `arreterMesure()` termine le
    worker ET efface le repli, et un message ou une erreur d'un worker arrêté ou
    remplacé est ignoré. Le fichier est servi par l'app sous `/static/` (public ; la
-   CSP l'admet par `script-src 'self'`) : jamais de worker `blob:`, CSP inchangée. Sans crochet
-   `niveau` (cas de `record.html`), aucun worker n'est créé.
+   CSP, `script-src 'self' 'unsafe-inline'` sans `worker-src`, l'admet par sa source
+   `'self'`) : jamais de worker `blob:`, CSP inchangée. Sans crochet `niveau` (cas de
+   `record.html`), aucun worker n'est créé.
+
+   **Rafale regroupée** (re-revue RR-1, arbitrage de l'utilisateur du 2026-12-02 :
+   « Coder le regroupement »). Après un blocage du fil principal, les messages du
+   worker restés en file arrivent en rafale. Chacun relirait le même instantané de
+   l'analyseur, et ces lectures tiendraient lieu d'une durée que rien n'a mesurée. Sur
+   le chemin worker seulement, un message arrivé moins d'une demi-période (125 ms à
+   250 ms) après le précédent message ACCEPTÉ est ignoré. Le délai se mesure à
+   `performance.now()`, l'horloge des horodatages passés au crochet `niveau`. La
+   référence appartient à chaque démarrage d'horloge (`demarrerHorloge`) : une
+   nouvelle horloge part à neuf. Elle ne bouge que sur un message accepté : un flux
+   régulier plus serré que la demi-période garde une lecture sur deux, sans famine. Le
+   repli `setInterval` est inchangé.
+
+   Risque accepté par l'utilisateur : un message en retard de plus d'une demi-période,
+   suivi d'un message à l'heure, fait perdre une lecture, car le second arrive moins de
+   125 ms après le premier. L'alerte vient alors plus tard, jamais plus tôt, de 250 ms
+   par lecture perdue. Marge mesurée avant le regroupement, onglet caché : écart max
+   359 ms entre deux lectures (lane F2, Vérification, e2e onglet caché), puis 430 ms
+   au rejeu de `baf41d3` après fusion (2026-12-02 : 360 lectures en 89,9 s, 4,01/s,
+   `C:/tmp/s23_lot/apres_fusion/test_e2e_alerte_onglet_cache.log`), soit 109 puis
+   180 ms de retard pour une tolérance de 125 ms : la tolérance a déjà été dépassée
+   une fois sur ce poste, avant tout regroupement. Après le regroupement, même e2e
+   (2026-12-02) : 360 lectures en 90,0 s (4,00/s), écart max 400 ms, alerte à 93,1 s
+   contre 92,9 s au rejeu de `baf41d3`. 400 ms dépasse une période plus la
+   demi-période (375 ms) : un retard de plus de 125 ms s'est produit au moins une
+   fois et a pu coûter une lecture (déduit, non mesuré).
 
 ## Pourquoi un contexte séparé, et pas celui du mélange
 
@@ -110,7 +139,13 @@ mesurer un niveau exige un AnalyserNode, donc un contexte.
   les deux horloges, repli unique sur constructeur qui lève et sur `error`, message
   ou erreur tardifs après l'arrêt ignorés, une seule horloge vivante après Arrêter
   puis Démarrer, aucun tick d'un contexte suspendu sur le chemin worker, aucun
-  worker sans crochet `niveau` (`record.html`).
+  worker sans crochet `niveau` (`record.html`). Rafale regroupée (RR-1) :
+  `test_rafale_du_worker_regroupee_en_une_lecture_repli_jamais_regroupe` (20 messages
+  en 5 ms : une lecture ; messages espacés d'une période : tous lus ; repli jamais
+  regroupé), `test_flux_du_worker_toutes_les_100_ms_une_lecture_sur_deux_sans_famine`
+  et `test_horloge_redemarree_repart_a_neuf_message_de_l_ancien_worker_ignore`
+  (référence propre à chaque horloge : redémarrée moins de 125 ms après la dernière
+  lecture, son premier message est lu ; l'ancien worker reste ignoré).
 - `tests/test_horloge_mesure_execution.py` : le script du worker, exécuté dans une
   portée de worker simulée, poste un message par période reçue ; une période
   illisible bat à 250 ms ; le fichier est servi sans authentification, avec un type
@@ -118,13 +153,17 @@ mesurer un niveau exige un AnalyserNode, donc un contexte.
 - `tests/test_rec_niveau_chargement_execution.py` : module défini quand l'inline le
   lit ; un `defer` rend le test rouge.
 - `tests/test_e2e_alerte_voix_manquante.py` : vrai navigateur, onglet au premier
-  plan, micro plat : alerte de niveau au plus 110 s après le clic.
+  plan, micro plat : alerte de niveau au plus 110 s après le clic. Mesuré le
+  2026-12-02 après le regroupement (RR-1) : alerte à 92,5 s après le clic, contre
+  91,5 s au rejeu de `baf41d3` (`C:/tmp/s23_lot/phase2b/avant_plan.log`).
 - `tests/test_e2e_alerte_onglet_cache.py` : même montage, onglet d'enregistrement
   caché (vérifié à chaque relevé). Mesuré le 2026-12-02 : alerte de niveau 92,2 s
   après le clic, 360 lectures en 89,8 s onglet caché (4,01/s, écart max 359 ms).
   Sur le code d'avant ce point 5 (horloge de page), le même test est rouge : pas
   d'alerte à 110 s, 1,01 lecture/s onglet caché, heure R5 projetée vers 359 s
-  (projection à cette cadence, pas une mesure).
+  (projection à cette cadence, pas une mesure). Rejoué après le regroupement (RR-1),
+  le 2026-12-02 : alerte de niveau 93,1 s après le clic, 360 lectures en 90,0 s onglet
+  caché (4,00/s, écart max 400 ms), `C:/tmp/s23_lot/f3/logs/e2e_onglet.log`.
 - Rejeu hors ligne sur des séries de niveaux dérivées de sauvegardes audio réelles
   (calibrage de l'atelier-dev, aucun audio client dans le dépôt) : 0 tick en
   désaccord avec la référence R5 sur 27 372. R5 alerte 7 plages muettes sur 7 de la
