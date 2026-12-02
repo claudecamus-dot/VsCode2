@@ -753,3 +753,20 @@ out.acquis = appels.filter(a => a[0] === 'acquire').map(a => a[1]);
         "mélange voulu au clic (case décochée pendant l'attente) : le niveau doit se taire : %s" % r["a"]
     assert r["b"]["cache"] is False and r["b"]["titre"] == PREFIXE + TITRE, \
         "micro seul voulu au clic (case cochée pendant l'attente) : l'alerte de niveau doit s'afficher : %s" % r["b"]
+
+
+def test_arret_pendant_la_fenetre_de_partage_le_partage_reussi_ne_pose_pas_le_drapeau() -> None:
+    """Revue F4, F-a : « Arrêter » cliqué pendant la fenêtre de partage remet `melangeEnregistre` à faux ; le partage
+    qui réussit ensuite (hors enregistrement) ne doit pas le reposer à vrai. Observable dans le harnais s21 (état global)."""
+    # P1: `if (recordingActive)` retiré devant `melangeEnregistre = true` dans le succès de `demanderPartage`
+    r = _scenario("""
+let tabActif = false;
+bac.i2dAudioSource.tabActive = function () { return tabActif; };
+jouer('melangeEnregistre = false; recordingActive = false;');    // l'arrêt (resetNiveau) a eu lieu pendant la fenêtre de partage
+tabActif = true; repartage_ok();
+out.drapeau = jouer('melangeEnregistre');
+jouer('recordingActive = true;'); jouer('melangeEnregistre = false;'); repartage_ok();
+out.en_cours = jouer('melangeEnregistre');
+""", remote=True)
+    assert r["drapeau"] is False, "partage réussi hors enregistrement : le drapeau doit rester faux : %s" % r
+    assert r["en_cours"] is True, "partage réussi en cours d'enregistrement : le drapeau doit passer à vrai : %s" % r

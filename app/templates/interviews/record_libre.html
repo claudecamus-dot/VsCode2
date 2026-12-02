@@ -1238,8 +1238,9 @@
     return i2dAudioSource.shareTab().then(function (flux) {
       swapSource(flux);
       // Re-revue F3 (M1) : les enregistreurs lisent désormais le mélange (ou le lisaient déjà). Posé AVANT
-      // le rendu ci-dessous : `remoteModeEl.checked` et `remoteBypass` ne sont réécrits qu'après lui.
-      melangeEnregistre = true;
+      // le rendu ci-dessous : `remoteModeEl.checked` et `remoteBypass` ne sont réécrits qu'après lui. Seulement
+      // en cours d'enregistrement : « Arrêter » cliqué pendant la fenêtre de partage a déjà remis le drapeau à faux.
+      if (recordingActive) melangeEnregistre = true;
       // Story 3.3 (AC3.3.3, A-4) : le partage perdu est réparé, mais l'alerte
       // « aucune parole » RESTE jusqu'à ce qu'un segment porte de la parole —
       // l'onglet repartagé peut lui aussi être muet (case audio non cochée).
@@ -2988,8 +2989,10 @@
       stream = s;
       // Re-revue F3 (M1) : MÊME décision qu'`acquire(remote)` de rec_audio_source.js (`if (!remote ||
       // !tabActive()) return mic`) : le flux enregistré est le mélange seulement si le mélange était
-      // voulu (case cochée, sans dérogation, lues au clic) ET l'onglet vivant (`tabActive()`, évalué
-      // par `acquire` dans sa propre microtâche juste avant de résoudre, au même tour que ce `.then`).
+      // voulu (case cochée, sans dérogation, lues au clic) ET l'onglet vivant (`tabActive()`, relu ici :
+      // `acquire` l'évalue avant `buildMix()`, qui peut résoudre plus tard ; si la piste se termine entre les
+      // deux lectures, le drapeau est faux alors que le flux est le mélange : une alerte de trop, jamais une
+      // alerte manquée).
       // La dérogation reste cliquable en cours d'enregistrement : ni elle ni la case ne sont relues.
       melangeEnregistre = melangeVoulu && i2dAudioSource.tabActive();
       recordingActive = true;
