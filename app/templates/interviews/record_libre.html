@@ -1120,6 +1120,7 @@
       rendreAlerte();
       if (recordingActive) statusEl.textContent = 'Enregistrement en cours — son de la réunion capté.';
       remoteModeEl.checked = true;
+      memoriserDistance();   // l'assignation programmatique ne déclenche pas `change`
       remoteBypass = false;
       refreshSource();
     }).catch(function (err) {
@@ -1135,7 +1136,22 @@
     });
   }
 
+  // Story 2.3 (AC2.3.4) : la case « à distance » est mémorisée dans le navigateur
+  // ('1' / '0'). Stockage indisponible (navigation privée, quota) : jamais
+  // bloquant, la case retombe décochée — le défaut. Cocher ne change pas la
+  // condition de démarrage : il faut toujours la piste d'onglet ou la dérogation.
+  var CLE_A_DISTANCE = 'i2d:rec-a-distance';
+  function memoriserDistance() {
+    try { window.localStorage.setItem(CLE_A_DISTANCE, remoteModeEl.checked ? '1' : '0'); }
+    catch (e) { /* stockage indisponible : préférence non retenue */ }
+  }
+  function relireDistance() {
+    try { remoteModeEl.checked = window.localStorage.getItem(CLE_A_DISTANCE) === '1'; }
+    catch (e) { remoteModeEl.checked = false; }
+  }
+
   remoteModeEl.addEventListener('change', function () {
+    memoriserDistance();
     remoteBypass = false;
     refreshSource();
     if (!remoteModeEl.checked) return;
@@ -1162,7 +1178,10 @@
     refreshSource();
   });
 
-  refreshSource();   // état initial déterministe (panneau replié, bouton ouvert)
+  // Relue AVANT l'état initial (le panneau suit la case) et SANS rejouer
+  // `change`, qui demanderait le micro dès le chargement de la page.
+  relireDistance();
+  refreshSource();   // état initial déterministe (panneau et bouton suivent la case relue)
 
   // Conserve l'audio d'un segment non abouti pour un rejeu manuel. Appelée par
   // les DEUX natures d'échec (cf. `lostSegments`) : jeter le blob laissait un
