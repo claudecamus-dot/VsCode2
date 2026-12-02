@@ -947,10 +947,20 @@
   var noSpeechActive = false;  // série muette en cours (alerte « micro muet »)
   var partagePerdu = false;    // le partage du son de la réunion s'est arrêté
   var alerteKind = null;       // null | 'muet' | 'partage' : message actuellement annoncé
+  // Story 2.3 (AC2.3.1) : niveau du micro resté PLAT (décision de rec_niveau.js sur le
+  // crochet `niveau` de rec_audio_source.js) — même alerte « micro muet » que le verdict
+  // serveur, sans l'attendre (≈ 2 min au plus tôt). `niveauMinutes` : minutes de plat.
+  var niveauPlat = false;
+  var niveauMinutes = 0;
+  // Échec OUVERT au chargement (contrat, P-i) : rec_niveau.js absent (JS périmé en
+  // cache) -> l'écran se charge et enregistre, simplement sans alerte de niveau.
+  var veilleurNiveau = window.recNiveau ? window.recNiveau.creer() : null;
   // Un SEUL préfixe à la fois, calculé depuis l'état : le partage perdu prime et
-  // la parole qui revient ne l'efface pas tant que le partage n'est pas refait.
+  // la parole qui revient ne l'efface pas tant que le partage n'est pas refait. Le
+  // niveau plat porte le préfixe « muet », sauf cause précise connue (`sourceAvert`).
   function majTitre() {
-    var prefixe = partagePerdu ? PARTAGE_TITLE_PREFIX : (noSpeechActive ? NOSPEECH_TITLE_PREFIX : null);
+    var prefixe = partagePerdu ? PARTAGE_TITLE_PREFIX
+      : ((noSpeechActive || (niveauPlat && !sourceAvert)) ? NOSPEECH_TITLE_PREFIX : null);
     if (prefixe === null) {
       if (titreOrigine !== null) { document.title = titreOrigine; titreOrigine = null; }
       return;
@@ -984,7 +994,10 @@
   // de re-partage vivent dans la région polie. Un re-partage réussi n'efface PAS l'alerte
   // « micro muet » : seul un segment porteur de parole la lève (Story 3.3, AC3.3.3).
   function rendreAlerte() {
-    var cle = partagePerdu ? 'partage' : (noSpeechActive ? 'muet' : (sourceAvert ? 'source' : null));
+    // Story 2.3 : même clé `muet` (donc même texte, une seule annonce) pour le verdict
+    // serveur ET le niveau plat ; « micro coupé » (`sourceAvert`) reste la cause précise.
+    var cle = partagePerdu ? 'partage'
+      : ((noSpeechActive || (niveauPlat && !sourceAvert)) ? 'muet' : (sourceAvert ? 'source' : null));
     if (cle === null) {
       noSpeechBannerEl.hidden = true;
       noSpeechFixBtn.hidden = true;
@@ -1015,11 +1028,13 @@
             "l'onglet ». L'enregistrement continue pendant l'opération."
           : "Vérifie le micro sélectionné et le volume de la salle.");
     }
-    noSpeechDurationEl.textContent = [
-      noSpeechActive ? 'Silence depuis ~' + Math.max(1, Math.round(noSpeechStreak * SEGMENT_MS / 60000)) +
-        ' min (' + noSpeechStreak + ' segments).' : '',
-      partageErreur
-    ].filter(Boolean).join(' ');
+    // Verdict serveur (seul ou avec le niveau) : le texte existant ; niveau plat seul :
+    // ses minutes mesurées (Story 2.3). Puis l'erreur de re-partage, séparée d'une espace.
+    var duree = noSpeechActive
+      ? 'Silence depuis ~' + Math.max(1, Math.round(noSpeechStreak * SEGMENT_MS / 60000)) +
+        ' min (' + noSpeechStreak + ' segments).'
+      : (niveauPlat ? 'Silence depuis ~' + niveauMinutes + ' min.' : '');
+    noSpeechDurationEl.textContent = duree + (duree && partageErreur ? ' ' : '') + partageErreur;
     positionnerAlerte();
     majTitre();
   }
@@ -1078,6 +1093,17 @@
     levels: function (mic, tab) {
       micMeterEl.style.width = Math.round(mic * 100) + '%';
       tabMeterEl.style.width = Math.round(tab * 100) + '%';
+    },
+    // Story 2.3 (AC2.3.1) : niveau du micro en dBFS (≈ 4 ticks/s). Hors enregistrement
+    // rien à alerter (il n'existe pas d'état « pause » sur cet écran). L'alerte n'est
+    // redessinée qu'à la bascule plat/non plat ou quand la minute de plat avance.
+    niveau: function (dbfs, tMs) {
+      if (!recordingActive || !veilleurNiveau) return;
+      var r = veilleurNiveau.niveau(dbfs, tMs);
+      var minuteAvance = r.plat && r.minutes !== niveauMinutes;
+      niveauPlat = r.plat;
+      niveauMinutes = r.minutes;
+      if (r.change || minuteAvance) rendreAlerte();
     },
     tabLost: function () {
       // Partage arrêté (bouton « Arrêter le partage », onglet fermé). Pendant
@@ -3032,6 +3058,8 @@
 
   stopBtn.addEventListener('click', function () {
     recordingActive = false;
+    if (veilleurNiveau) veilleurNiveau.reset();
+    niveauPlat = false; niveauMinutes = 0;  // Story 2.3 : le niveau aussi
     resetNoSpeech(true);  // l'alerte ne parle que d'un enregistrement EN COURS
     clearInterval(rotationTimer);
     clearInterval(backupRotationTimer);
@@ -3119,6 +3147,8 @@
     masquerCompletude();
     lostRetryBlocking = 0;
     refreshLostBanner();
+    if (veilleurNiveau) veilleurNiveau.reset();
+    niveauPlat = false; niveauMinutes = 0;  // Story 2.3 : plus de niveau plat à signaler
     resetNoSpeech(true);
     hideFileRetry();
     // L'onglet « Répartition (Q/R) » fait partie de la session jetée : sans ce
