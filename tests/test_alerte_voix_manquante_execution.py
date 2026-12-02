@@ -178,7 +178,99 @@ out.fin = { cache: el('b').hidden, titre: titre(), plat: jouer('niveauPlat') };
 
 
 # --------------------------------------------------------------------------- #
-# AC2.3.4 : « Entretien à distance » mémorisée (script inline ENTIER, VRAI rec_draft.js, stockage simulé)
+# A (décision de l'utilisateur du 2026-12-02, contrat § 9) : onglet partagé, l'alerte de NIVEAU se tait.
+# La mesure porte sur le micro SEUL : quand l'onglet est partagé, un micro plat ne prouve plus l'absence de voix
+# (l'intervieweur écoute, la voix distante passe par l'onglet). Le verdict serveur ne change pas.
+# --------------------------------------------------------------------------- #
+def test_niveau_plat_puis_partage_reussi_alerte_tue() -> None:
+    """Niveau plat AVANT le partage (à distance, onglet absent) -> alerte « muet » réparable, préfixe, durée. Le
+    partage réussit (VRAI corps du succès de `demanderPartage`) -> au rendu qu'il déclenche : alerte masquée,
+    préfixe retiré, aucune durée de niveau ; l'état mesuré, lui, reste plat."""
+    # P1: porte `!i2dAudioSource.tabActive()` retirée de la clé de rendreAlerte, ou du préfixe de majTitre
+    r = _scenario("""
+let tabActif = false;
+bac.i2dAudioSource.tabActive = function () { return tabActif; };
+jouer('niveauPlat = true; niveauMinutes = 2; rendreAlerte();');
+out.avant = { cache: el('b').hidden, titre: titre(), texte: el('t').textContent, duree: el('d').textContent };
+tabActif = true; repartage_ok();
+out.apres = { cache: el('b').hidden, titre: titre(), texte: el('t').textContent, duree: el('d').textContent,
+              plat: jouer('niveauPlat') };
+""", remote=True)
+    assert r["avant"]["cache"] is False, r["avant"]
+    assert r["avant"]["titre"] == PREFIXE + TITRE
+    assert "à distance" in r["avant"]["texte"] and r["avant"]["duree"] == "Silence depuis ~2 min.", r["avant"]
+    assert r["apres"] == {"cache": True, "titre": TITRE, "texte": "", "duree": "", "plat": True}, \
+        "onglet partagé : l'alerte de niveau doit se taire au rendu du partage réussi : %s" % r["apres"]
+
+
+def test_partage_perdu_pendant_le_plat_la_cle_partage_prime() -> None:
+    """Plat pendant que l'onglet est partagé -> rien. Partage perdu (onglet parti, `tabActive()` faux) -> la clé
+    `partage` prime comme avant, et sa durée affiche les minutes du niveau (sans onglet, le niveau reparle). État
+    transitoire « onglet repris, partage encore signalé perdu » -> aucune durée de niveau sous l'alerte de partage."""
+    # P1: porte `!i2dAudioSource.tabActive()` retirée du texte de durée du niveau seul
+    r = _scenario("""
+let tabActif = true;
+bac.i2dAudioSource.tabActive = function () { return tabActif; };
+jouer('niveauPlat = true; niveauMinutes = 4; rendreAlerte();');
+out.partage_actif = { cache: el('b').hidden, titre: titre() };
+tabActif = false; partage_perdu();
+out.perdu = { cache: el('b').hidden, titre: titre(), texte: el('t').textContent, duree: el('d').textContent };
+tabActif = true; jouer('rendreAlerte();');
+out.onglet_repris = { titre: titre(), duree: el('d').textContent };
+""", remote=True)
+    assert r["partage_actif"] == {"cache": True, "titre": TITRE}, r["partage_actif"]
+    assert r["perdu"]["cache"] is False and r["perdu"]["titre"] == PARTAGE + TITRE, r["perdu"]
+    assert "partage du son" in r["perdu"]["texte"] and r["perdu"]["duree"] == "Silence depuis ~4 min.", r["perdu"]
+    assert r["onglet_repris"] == {"titre": PARTAGE + TITRE, "duree": ""}, \
+        "onglet partagé : aucune durée de niveau, même sous une autre clé : %s" % r["onglet_repris"]
+
+
+def test_sans_onglet_alerte_de_niveau_inchangee() -> None:
+    """Sans onglet partagé (présentiel ; à distance avec la dérogation « micro seul », donc sans onglet) : l'alerte
+    de niveau est EXACTEMENT celle d'avant (visible, préfixe, une écriture, durée mesurée, texte du mode)."""
+    # P1: porte inversée (`tabActive()` au lieu de `!tabActive()`) : l'alerte de niveau se tairait sans onglet
+    lecture = """
+jouer('niveauPlat = true; niveauMinutes = 5; rendreAlerte();');
+out = { cache: el('b').hidden, titre: titre(), texte: el('t').textContent, duree: el('d').textContent, ecritures };
+"""
+    for remote, attendu in ((False, "Vérifie le micro"), (True, "à distance")):
+        r = _scenario(lecture, remote=remote, tab_actif=False)
+        assert r["cache"] is False and r["titre"] == PREFIXE + TITRE and r["ecritures"] == 1, (remote, r)
+        assert r["duree"] == "Silence depuis ~5 min." and attendu in r["texte"], (remote, r)
+
+
+def test_verdict_serveur_onglet_partage_alerte_muet_inchangee() -> None:
+    """Le verdict serveur (`no_speech` x 2) ne change pas : onglet partagé, il alerte comme avant (clé `muet`,
+    préfixe, texte de durée existant), que le niveau soit plat ou non."""
+    # P1: porte de l'onglet posée aussi sur `noSpeechActive` (verdict serveur tu quand l'onglet est partagé)
+    r = _scenario("""
+muet(2);
+out.serveur = { cache: el('b').hidden, titre: titre(), duree: el('d').textContent };
+jouer('niveauPlat = true; niveauMinutes = 6; rendreAlerte();');
+out.les_deux = { cache: el('b').hidden, titre: titre(), duree: el('d').textContent };
+""", remote=True, tab_actif=True)
+    assert r["serveur"] == {"cache": False, "titre": PREFIXE + TITRE, "duree": "Silence depuis ~2 min (2 segments)."}
+    assert r["les_deux"] == r["serveur"]
+
+
+def test_source_avertie_pendant_le_plat_aucune_duree_de_niveau() -> None:
+    """Le terme du contrat § 9 vaut aussi au site de la durée (`!sourceAvert`) : sous « micro coupé », plus de
+    « Silence depuis ~N min. » du niveau (avant A, elle s'affichait sous le texte de la source) ; elle revient avec
+    la clé `muet` quand la cause précise disparaît."""
+    # P1: `!sourceAvert` retiré du terme de la durée du niveau (la durée du niveau s'affiche sous « micro coupé »)
+    r = _scenario("""
+jouer("sourceAvert = 'SOURCE COUPEE'; alerteKind = null; niveauPlat = true; niveauMinutes = 3; rendreAlerte();");
+out.source = { texte: el('t').textContent, duree: el('d').textContent };
+jouer("sourceAvert = ''; alerteKind = null; rendreAlerte();");
+out.niveau = el('d').textContent;
+""")
+    assert r["source"] == {"texte": "SOURCE COUPEE", "duree": ""}, \
+        "sous « micro coupé », aucune durée de niveau : %s" % r["source"]
+    assert r["niveau"] == "Silence depuis ~3 min.", "la durée du niveau revient avec la clé muet : %r" % r["niveau"]
+
+
+# --------------------------------------------------------------------------- #
+# AC2.3.4 :« Entretien à distance » mémorisée (script inline ENTIER, VRAI rec_draft.js, stockage simulé)
 # --------------------------------------------------------------------------- #
 _AVANT = r"""
 const appels = []; let tabActif = false, resoudreShare = null;

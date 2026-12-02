@@ -957,10 +957,12 @@
   var veilleurNiveau = window.recNiveau ? window.recNiveau.creer() : null;
   // Un SEUL préfixe à la fois, calculé depuis l'état : le partage perdu prime et
   // la parole qui revient ne l'efface pas tant que le partage n'est pas refait. Le
-  // niveau plat porte le préfixe « muet », sauf cause précise connue (`sourceAvert`).
+  // niveau plat porte le préfixe « muet », sauf cause précise connue (`sourceAvert`)
+  // et sauf onglet partagé (décision de l'utilisateur du 2026-12-02 : la mesure porte
+  // sur le micro seul, la voix distante passe par l'onglet ; le verdict serveur reste).
   function majTitre() {
     var prefixe = partagePerdu ? PARTAGE_TITLE_PREFIX
-      : ((noSpeechActive || (niveauPlat && !sourceAvert)) ? NOSPEECH_TITLE_PREFIX : null);
+      : ((noSpeechActive || (niveauPlat && !sourceAvert && !i2dAudioSource.tabActive())) ? NOSPEECH_TITLE_PREFIX : null);
     if (prefixe === null) {
       if (titreOrigine !== null) { document.title = titreOrigine; titreOrigine = null; }
       return;
@@ -996,8 +998,9 @@
   function rendreAlerte() {
     // Story 2.3 : même clé `muet` (donc même texte, une seule annonce) pour le verdict
     // serveur ET le niveau plat ; « micro coupé » (`sourceAvert`) reste la cause précise.
+    // Onglet partagé : le niveau (micro seul) se tait, le verdict serveur reste (2026-12-02).
     var cle = partagePerdu ? 'partage'
-      : ((noSpeechActive || (niveauPlat && !sourceAvert)) ? 'muet' : (sourceAvert ? 'source' : null));
+      : ((noSpeechActive || (niveauPlat && !sourceAvert && !i2dAudioSource.tabActive())) ? 'muet' : (sourceAvert ? 'source' : null));
     if (cle === null) {
       noSpeechBannerEl.hidden = true;
       noSpeechFixBtn.hidden = true;
@@ -1029,11 +1032,12 @@
           : "Vérifie le micro sélectionné et le volume de la salle.");
     }
     // Verdict serveur (seul ou avec le niveau) : le texte existant ; niveau plat seul :
-    // ses minutes mesurées (Story 2.3). Puis l'erreur de re-partage, séparée d'une espace.
+    // ses minutes mesurées (Story 2.3), sous le même terme que la clé et le titre (jamais
+    // onglet partagé). Puis l'erreur de re-partage, séparée d'une espace.
     var duree = noSpeechActive
       ? 'Silence depuis ~' + Math.max(1, Math.round(noSpeechStreak * SEGMENT_MS / 60000)) +
         ' min (' + noSpeechStreak + ' segments).'
-      : (niveauPlat ? 'Silence depuis ~' + niveauMinutes + ' min.' : '');
+      : ((niveauPlat && !sourceAvert && !i2dAudioSource.tabActive()) ? 'Silence depuis ~' + niveauMinutes + ' min.' : '');
     noSpeechDurationEl.textContent = duree + (duree && partageErreur ? ' ' : '') + partageErreur;
     positionnerAlerte();
     majTitre();
