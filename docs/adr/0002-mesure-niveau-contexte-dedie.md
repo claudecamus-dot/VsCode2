@@ -4,7 +4,8 @@
 - Statut : accepté (arbitrages de l'utilisateur du 2026-12-01, salle atelier-dev
   de la Story 2.3 : règle R5 ; arbitrages du 2026-12-02, revue de la Story 2.3,
   § B et § G : horloge Worker, contexte suspendu ; re-revue du 2026-12-02, RR-1 :
-  rafale du worker regroupée)
+  rafale du worker regroupée ; revue du lot F3 du 2026-12-02, M2 : limite du
+  regroupement épinglée, nuance du risque accepté)
 - Périmètre : `app/static/rec_niveau.js` (décision), `app/static/rec_audio_source.js`
   (mesure), `app/static/rec_horloge_mesure.js` (horloge de la mesure),
   `app/templates/base.html` (chargement). Revient sur l'en-tête de
@@ -106,8 +107,17 @@ mesurer un niveau exige un AnalyserNode, donc un contexte.
 
    Risque accepté par l'utilisateur : un message en retard de plus d'une demi-période,
    suivi d'un message à l'heure, fait perdre une lecture, car le second arrive moins de
-   125 ms après le premier. L'alerte vient alors plus tard, jamais plus tôt, de 250 ms
-   par lecture perdue. Marge mesurée avant le regroupement, onglet caché : écart max
+   125 ms après le premier. « Jamais plus tôt » vaut pour le DÉCOMPTE des lectures, pas
+   pour la moyenne de la fenêtre (revue du lot F3, 2026-12-02 ; `rec_niveau.js:49-56`) :
+   l'alerte ne vient jamais avant 360 lectures, donc jamais avant 90 s de mesure, et
+   chaque lecture perdue retarde ce plancher de 250 ms. Mais la décision se prend sur la
+   moyenne linéaire des 360 dernières lectures : quand cette moyenne se tient au seuil
+   (−50 dBFS à l'entrée, −47 dBFS à la sortie), une lecture perdue décale la fenêtre d'une
+   lecture et peut déplacer la décision d'une lecture, dans un sens ou dans l'autre (une
+   lecture sonore perdue, seule à tenir la moyenne au-dessus de −50 dBFS, peut faire
+   venir l'alerte plus tôt ; une lecture muette perdue peut la retarder). Effet marginal,
+   borné par le plancher de 360 lectures, non mesuré. Marge mesurée avant le
+   regroupement, onglet caché : écart max
    359 ms entre deux lectures (lane F2, Vérification, e2e onglet caché), puis 430 ms
    au rejeu de `baf41d3` après fusion (2026-12-02 : 360 lectures en 89,9 s, 4,01/s,
    `C:/tmp/s23_lot/apres_fusion/test_e2e_alerte_onglet_cache.log`), soit 109 puis
@@ -145,7 +155,14 @@ mesurer un niveau exige un AnalyserNode, donc un contexte.
   regroupé), `test_flux_du_worker_toutes_les_100_ms_une_lecture_sur_deux_sans_famine`
   et `test_horloge_redemarree_repart_a_neuf_message_de_l_ancien_worker_ignore`
   (référence propre à chaque horloge : redémarrée moins de 125 ms après la dernière
-  lecture, son premier message est lu ; l'ancien worker reste ignoré).
+  lecture, son premier message est lu ; l'ancien worker reste ignoré). Limite du
+  regroupement (revue du lot F3, M2) :
+  `test_regroupement_limite_124_125_126_ms_horloge_exacte_reference_sur_le_dernier_accepte`
+  (horloge exacte : un message à 124 ms du dernier message ACCEPTÉ est ignoré ; à 125 ms
+  et à 126 ms il est lu ; accepté à T, ignoré à T + 124, le message à T + 125 est lu : un
+  message ignoré ne déplace pas la référence). Il épingle la limite elle-même
+  (`rec_audio_source.js`, `if (t - dernierAccepte < periode / 2) return;`), que les écarts
+  des tests précédents (0,25 à 100 ms, puis 250 ms) ne posaient pas entre 100 et 250 ms.
 - `tests/test_horloge_mesure_execution.py` : le script du worker, exécuté dans une
   portée de worker simulée, poste un message par période reçue ; une période
   illisible bat à 250 ms ; le fichier est servi sans authentification, avec un type

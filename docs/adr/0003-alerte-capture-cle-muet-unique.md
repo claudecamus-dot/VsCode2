@@ -3,9 +3,11 @@
 - Date : 2026-12-02
 - Statut : accepté (arbitrages de l'utilisateur du 2026-12-01 : règle R5 ; AC2.3.2
   « une seule voix » reportée ; décisions du 2026-12-02, re-revue de la Story 2.3 :
-  RR-3, RR-4, RR-5)
+  RR-3, RR-4, RR-5 ; revue du lot F3 du 2026-12-02, M1 : l'onglet doit être dans le
+  mélange enregistré)
 - Périmètre : `app/templates/interviews/record_libre.html` (`rendreAlerte`, `majTitre`,
-  `niveauAlerte`, crochets `niveau` et `tabEtat` dans l'`on({…})` d'`i2dAudioSource`),
+  `niveauAlerte`, état `melangeEnregistre`, crochets `niveau` et `tabEtat` dans
+  l'`on({…})` d'`i2dAudioSource`),
   `app/static/rec_audio_source.js` (crochet optionnel `tabEtat`, point 7). La mesure
   et la règle sont décrites par l'ADR 0002.
 
@@ -28,18 +30,50 @@ personne ») font courir trois risques :
 ## Décision
 
 1. **Une seule clé `muet` pour les deux sources.** Le terme du niveau est défini une
-   seule fois (re-revue RR-5, 2026-12-02) :
-   `function niveauAlerte() { return niveauPlat && !sourceAvert && !i2dAudioSource.tabActive(); }`.
+   seule fois (re-revue RR-5, 2026-12-02 ; revue du lot F3, M1) :
+   `function niveauAlerte() { return niveauPlat && !sourceAvert && !(melangeEnregistre && i2dAudioSource.tabActive()); }`.
    La clé d'alerte vaut :
    `partagePerdu ? 'partage' : ((noSpeechActive || niveauAlerte()) ? 'muet' : (sourceAvert ? 'source' : null))`.
    - Le partage perdu passe d'abord, comme avant.
    - Le niveau plat CÈDE devant `sourceAvert` : un micro coupé donne trivialement un
      niveau plat, et la cause précise reste affichée.
-   - Le niveau plat se TAIT quand l'onglet est partagé (`i2dAudioSource.tabActive()`) :
-     décision de l'utilisateur du 2026-12-02 (constat A de la revue de la story). La
-     mesure porte sur le micro seul, alors que la voix distante passe par l'onglet. Le
-     verdict serveur, lui, reste. `tabActive()` est une méthode existante
-     d'`i2dAudioSource`, déjà doublée par les harnais s21 et s33 : le point 6 tient.
+   - Le niveau plat se TAIT quand l'onglet est RÉELLEMENT dans le mélange enregistré :
+     décision de l'utilisateur du 2026-12-02 (constat A de la revue de la story, précisée
+     par son arbitrage « Corriger dans ce lot » sur le constat M1 de la revue du lot F3).
+     La mesure porte sur le micro seul, alors que la voix distante passe par l'onglet. Le
+     verdict serveur, lui, reste. Le terme a deux facteurs, `melangeEnregistre` ET
+     `i2dAudioSource.tabActive()` (méthode existante, déjà doublée par les harnais s21 et
+     s33) ; le second est relu à chaque rendu, ce qui garde RR-3 (point 7) : piste coupée
+     ou terminée, l'alerte se réarme.
+   - **Pourquoi `melangeEnregistre`, et non `tabActive()` seul (M1).** `tabActive()` dit
+     que la piste d'onglet VIT, pas qu'elle est enregistrée. Cocher « à distance »,
+     partager l'onglet, décocher la case, Démarrer : `acquire(false)` rend le micro brut
+     (`rec_audio_source.js:343`, `if (!remote || !tabActive()) return mic;`), mais rien ne
+     détache le partage (seul `release()`, à l'arrêt, le libère) : `tabActive()` restait
+     vrai et un micro plat ne donnait aucune alerte de niveau avant le verdict serveur
+     (≈ 2 min). Même défaut par la dérogation « démarrer quand même, au micro seul »
+     cliquée onglet partagé. `melangeEnregistre` dit ce qui est enregistré : posé UNE fois
+     au démarrage, avec la décision d'`acquire`. La case et la dérogation sont lues au clic,
+     une seule fois, dans `var melangeVoulu = remoteModeEl.checked && !remoteBypass`
+     (`record_libre.html:2986`), l'argument même passé à `acquire` ; la résolution fait
+     `melangeEnregistre = melangeVoulu && i2dAudioSource.tabActive()` (`:2994`). Repassé à
+     vrai par le succès de `demanderPartage` (`:1242`, `swapSource` donne alors le mélange
+     aux enregistreurs) ; remis à faux par `resetNiveau` (arrêt, « Recommencer »).
+   - **Pourquoi une valeur posée au démarrage, et non une lecture en direct de la case et
+     de la dérogation** (le plus petit diff, proposé d'abord, écarté sur preuve). La case
+     est verrouillée de « Démarrer » à « Arrêter » (`:3078`, `:3138`), mais `remoteBypass`
+     change quand même en cours d'enregistrement : le bouton de dérogation, dans le
+     panneau qui reste visible case cochée, reste cliquable (`:1302-1305`), et le succès de
+     `demanderPartage` réécrit la case et la dérogation (`:1250-1252`) APRÈS son propre
+     `rendreAlerte()` (`:1248`) : une lecture en direct verrait, à ce rendu, les valeurs
+     d'AVANT le partage.
+   - **Lecture au clic, pas à la résolution d'`acquire`** (amendement de l'orchestrateur du
+     2026-12-02, résidu de la première version fermé). La case n'est verrouillée qu'à la
+     résolution (`:3078`) : une case basculée pendant l'attente de la permission du micro
+     aurait décalé le terme de ce qu'`acquire` avait reçu au clic. Avec `melangeVoulu`, ce
+     qu'`acquire` reçoit et ce que l'écran retient sont une seule valeur ; seul
+     `tabActive()` est relu à la résolution, comme `acquire` le fait dans sa propre
+     microtâche, juste avant de résoudre (même tour que le `.then` de l'écran).
    - Le même terme, `niveauAlerte()`, est lu aux trois sites : la clé, le préfixe
      d'onglet (point 4) et la ligne de durée. Il était écrit inline trois fois ; la
      re-revue (RR-5) l'a nommé, pour qu'un site ne puisse plus diverger des deux autres.
@@ -58,8 +92,9 @@ personne ») font courir trois risques :
    d'égalité existante. Passer du niveau plat au verdict serveur ne change pas la clé :
    rien n'est réannoncé.
 4. **Le préfixe d'onglet « ⚠ Micro muet — »** (`majTitre`) vaut aussi pour
-   `niveauAlerte()`. Onglet partagé, le niveau ne préfixe plus l'onglet (décision de
-   l'utilisateur du 2026-12-02) ; le verdict serveur le préfixe toujours.
+   `niveauAlerte()`. Onglet dans le mélange enregistré, le niveau ne préfixe plus
+   l'onglet (décision de l'utilisateur du 2026-12-02) ; le verdict serveur le préfixe
+   toujours.
 5. **Câblage.** Le crochet `niveau` est ajouté dans l'`on({…})` existant.
    - Il ignore le tick hors enregistrement (`!recordingActive`).
    - Il n'appelle `rendreAlerte()` que sur un changement d'état (`r.change`), ou sur un
@@ -74,7 +109,16 @@ personne ») font courir trois risques :
    inline) ; la re-revue en lit deux, `niveauAlerte` (RR-5) et `minutesDe` (RR-4),
    ajoutées aux deux listes. Absentes, le harnais s21, permissif, les remplacerait par
    une doublure vraie au lieu de lever. Aucune méthode neuve d'`i2dAudioSource` n'est
-   lue par `rendreAlerte`. La durée est elle aussi composée par une conditionnelle inline, sans
+   lue par `rendreAlerte`. La correction M1 n'ajoute aucune fonction (la condition reste
+   inline dans `niveauAlerte`) : les listes d'extraction ne bougent pas. Elle ajoute deux
+   états : `melangeEnregistre` (lu par `niveauAlerte`) et `remoteBypass` (lu au clic par
+   `melangeVoulu`), stubés à leur valeur neutre dans le harnais s21 (permissif : un nom
+   inconnu y serait une doublure vraie, donc le terme toujours faux), et
+   `melangeEnregistre` dans le harnais s33 (`let` : un nom manquant lèverait).
+   `melangeVoulu`, locale du gestionnaire de « Démarrer », n'existe pas dans le `.then`
+   que le harnais s21 extrait : `_scenario` y joue d'abord le VRAI énoncé, extrait du
+   template (sans `var`), puis le `.then`.
+   La durée est elle aussi composée par une conditionnelle inline, sans
    `[…].filter(Boolean).join(' ')` : le rendu est identique dans le navigateur, et le
    bac à sable du harnais ne fournit pas `Boolean`. Il y rendait une espace finale que
    le navigateur ne rend pas (constat séparé, consigné au triage de la story).
@@ -101,6 +145,10 @@ personne ») font courir trois risques :
   plat ») aurait remplacé la cause précise (« micro coupé »).
 - **Rendre l'alerte à chaque tick.** La garde protège la région `role=alert`, mais le
   titre d'onglet et le DOM auraient été réécrits quatre fois par seconde pour rien.
+- **Une lecture en direct de la case et de la dérogation dans `niveauAlerte()`**
+  (`remoteModeEl.checked && !remoteBypass && i2dAudioSource.tabActive()`, sans état
+  neuf). Écartée sur preuve (point 1) : `remoteBypass` change en cours d'enregistrement,
+  et le succès d'un partage réécrit la case et la dérogation après son rendu.
 
 ## Vérification
 
@@ -123,7 +171,8 @@ personne ») font courir trois risques :
   - `test_source_avertie_pendant_le_plat_aucune_duree_de_niveau` : sous `sourceAvert`,
     aucune durée de niveau ;
   - `test_identifiants_geles_stubs_poses_a_l_execution_du_harnais_s21` : chaque
-    identifiant gelé est doublé à l'exécution du harnais s21, à sa valeur neutre ;
+    identifiant gelé est doublé à l'exécution du harnais s21, à sa valeur neutre
+    (`melangeEnregistre` et `remoteBypass` s'y ajoutent à la revue du lot F3) ;
   - `test_piste_onglet_coupee_puis_rendue_alerte_redessinee_aussitot` : piste coupée
     puis rendue pendant le plat, clé, préfixe et durée redessinés aussitôt, sans tick ;
     coupée puis `ended` : clé `partage` (RR-3) ;
@@ -134,7 +183,25 @@ personne ») font courir trois risques :
   - `test_banniere_du_verdict_serveur_arrondit_comme_les_marqueurs` : 2 segments de
     75 s donnent « ~3 min », et la bannière lit `minutesDe` (RR-4) ;
   - `test_les_trois_sites_lisent_le_meme_terme_niveau_alerte` : clé, préfixe et durée
-    suivent `niveauAlerte()` (RR-5).
+    suivent `niveauAlerte()` (RR-5) ;
+  - revue du lot F3, M1 (l'onglet doit être dans le mélange enregistré) :
+    `test_case_decochee_onglet_encore_partage_le_niveau_plat_alerte` (le constat : case
+    décochée, onglet encore partagé, le VRAI corps du démarrage, niveau plat : alerte
+    `muet`, préfixe, durée, sans verdict serveur),
+    `test_derogation_micro_seul_onglet_encore_partage_le_niveau_plat_alerte` (même défaut
+    par la dérogation),
+    `test_demarre_en_mode_distant_onglet_vivant_le_niveau_se_tait_puis_se_reveille_piste_coupee`
+    (décision A conservée par le vrai démarrage ; piste coupée : l'alerte se réarme, RR-3),
+    `test_derogation_puis_partage_reussi_en_cours_d_enregistrement_le_niveau_se_tait`
+    (`melangeEnregistre` posé AVANT le rendu du succès),
+    `test_script_entier_cocher_partager_decocher_demarrer_niveau_plat_alerte` et
+    `test_script_entier_derogation_micro_seul_puis_partage_en_cours_d_enregistrement` (les
+    mêmes parcours sur le script inline ENTIER : vrai clic sur « Démarrer », `acquire`
+    résolu, vrai `rec_niveau.js` et vrai crochet `niveau`, 360 ticks plats ; le second
+    relance les enregistreurs par le vrai `swapSource`, vérifié sur le flux partagé),
+    `test_script_entier_case_basculee_pendant_la_demande_du_micro_le_terme_suit_le_clic`
+    (`acquire` en attente : la case change entre le clic et la résolution, le terme suit
+    la valeur du clic, dans les deux sens).
 - `tests/test_rec_audio_source_niveau_execution.py` (RR-3, côté bibliothèque) :
   `test_piste_onglet_mute_unmute_crochet_optionnel_tab_etat` (crochet appelé à `mute`
   et à `unmute`, pas à `ended` ; sans crochet, aucune exception) et
@@ -146,9 +213,12 @@ personne ») font courir trois risques :
 - `tests/test_e2e_alerte_voix_manquante.py` : vrai navigateur, faux micro au plancher,
   alerte en 110 s au plus avec `Silence depuis ~1 min.`, et arrêt qui la masque.
 - `tests/test_alerte_no_speech_s21.py` : seules des entrées neutres ajoutées, puis à
-  la re-revue une ligne d'extraction (`niveauAlerte`, `minutesDe`) ; `git diff -U0`
-  sans ligne `-`, aucune assertion modifiée.
+  la re-revue une ligne d'extraction (`niveauAlerte`, `minutesDe`), puis à la revue du
+  lot F3 deux entrées neutres de plus (`melangeEnregistre`, `remoteBypass`) et l'énoncé
+  `melangeVoulu` joué avant le `.then` ; `git diff -U0` sans ligne `-`, aucune assertion
+  modifiée.
 - `tests/test_navigateur_s33.py` : des entrées neutres ajoutées, et deux assertions qui
   passent de `perdus == 2` à `perdus == 0`. Cela ne découle pas de cette ADR mais de
   l'option A : voir l'ADR 0004, point 1. À la re-revue, `niveauAlerte` et `minutesDe`
-  rejoignent sa liste d'extraction.
+  rejoignent sa liste d'extraction. À la revue du lot F3, `let melangeEnregistre = false;`
+  (harnais strict : un nom manquant lèverait).
