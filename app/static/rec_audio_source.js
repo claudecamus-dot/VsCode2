@@ -21,10 +21,12 @@
    mélange. On peut donc greffer ou remplacer la source « onglet » sans jamais
    toucher aux enregistreurs.
 
-   En micro seul on rend le flux BRUT, sans AudioContext : c'est le cas
-   majoritaire (présentiel) et il n'a aucune raison de payer le risque d'un
-   contexte audio suspendu par le navigateur. Le mélange n'existe que quand on
-   capte réellement un onglet.
+   En micro seul on rend le flux BRUT, sans AudioContext sur le chemin
+   d'enregistrement : c'est le cas majoritaire (présentiel) et il n'a aucune
+   raison de payer le risque d'un contexte audio suspendu par le navigateur. Le
+   mélange n'existe que quand on capte réellement un onglet. La mesure de niveau
+   (Story 2.3) a son PROPRE contexte, hors de ce chemin et en échec ouvert : voir
+   demarrerMesure() et docs/adr/0002-mesure-niveau-contexte-dedie.md.
 
    CONTRAINTES NAVIGATEUR (vérifiées, pas supposées)
    • `getDisplayMedia` exige une piste VIDÉO pour accorder l'audio d'onglet :
