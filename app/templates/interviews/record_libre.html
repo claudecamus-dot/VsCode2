@@ -894,6 +894,31 @@
   // restauration du brouillon elle vaut `null` : une nouvelle plage repart.
   var plageSilence = null;
 
+  // Minutes d'une plage de `n` segments, au moins 1 (revue du 2026-12-02, CR-2).
+  function minutesDe(n) {
+    return Math.max(1, Math.round(n * SEGMENT_MS / 60000));
+  }
+
+  // Substitue `texte` au marqueur `ancien` trouvé en `pos`, recale la frontière de
+  // la tranche en vol et `coveredLen` du même delta, puis sauve le brouillon.
+  // Partagée par `marquerSilence` et `markLostSegmentAbandoned` (revue du
+  // 2026-12-02, CR-1) ; PAS par `replaceLostMarker` (job dédié, mise en attente).
+  function substituerMarqueur(pos, ancien, texte) {
+    transcriptSoFar = transcriptSoFar.slice(0, pos) + texte + transcriptSoFar.slice(pos + ancien.length);
+    transcriptEl.value = transcriptSoFar;
+    transcriptHidden.value = transcriptSoFar;
+    var delta = texte.length - ancien.length;
+    // Même recalage de la frontière en vol que `replaceLostMarker` (R3-M4).
+    if (flightSliceEnd >= 0 && pos < flightSliceEnd) flightSliceEnd += delta;
+    if (pos < coveredLen) {
+      // Même recalage que `replaceLostMarker` — sans lui, la fin déjà couverte
+      // repasserait dans le reliquat et produirait des tours dupliqués à la fusion.
+      coveredLen += delta;
+    }
+    refreshSegmentTail();
+    persistDraft();  // 4e site où le texte et le curseur bougent (revue 2026-09-08, F9)
+  }
+
   // Pose ou prolonge le marqueur de silence. Modelée sur
   // `markLostSegmentAbandoned` (substitution, recalage de la frontière en vol et
   // de `coveredLen`), PAS sur `replaceLostMarker` dont la branche « déjà
@@ -905,7 +930,7 @@
     var ancien, texte, pos;
     if (lostId) {
       ancien = lostMarker(lostId);
-      texte = RETRY_PLAN.marqueurSilence(Math.max(1, Math.round(SEGMENT_MS / 60000)));
+      texte = RETRY_PLAN.marqueurSilence(minutesDe(1));
       pos = transcriptSoFar.indexOf(ancien);
       if (pos < 0) return;  // marqueur édité à la main : rien à remplacer
     } else if (plageSilence && plageSilence.gen === backupGeneration) {
@@ -913,22 +938,15 @@
       pos = transcriptSoFar.lastIndexOf(ancien);
       if (pos < 0) { plageSilence = null; return; }  // édité à la main : le prochain segment muet rouvre
       plageSilence.segments++;
-      texte = RETRY_PLAN.marqueurSilence(Math.max(1, Math.round(plageSilence.segments * SEGMENT_MS / 60000)));
+      texte = RETRY_PLAN.marqueurSilence(minutesDe(plageSilence.segments));
       plageSilence.texte = texte;
     } else {
-      texte = RETRY_PLAN.marqueurSilence(Math.max(1, Math.round(SEGMENT_MS / 60000)));
+      texte = RETRY_PLAN.marqueurSilence(minutesDe(1));
       appendTranscript(texte);
       plageSilence = { texte: texte, gen: backupGeneration, segments: 1 };
       return;
     }
-    transcriptSoFar = transcriptSoFar.slice(0, pos) + texte + transcriptSoFar.slice(pos + ancien.length);
-    transcriptEl.value = transcriptSoFar;
-    transcriptHidden.value = transcriptSoFar;
-    var delta = texte.length - ancien.length;
-    if (flightSliceEnd >= 0 && pos < flightSliceEnd) flightSliceEnd += delta;
-    if (pos < coveredLen) coveredLen += delta;
-    refreshSegmentTail();
-    persistDraft();
+    substituerMarqueur(pos, ancien, texte);
   }
 
   // Segments consécutifs rejetés « aucune parole détectée » (code no_speech du
@@ -955,12 +973,20 @@
   // Échec OUVERT au chargement (contrat, P-i) : rec_niveau.js absent (JS périmé en
   // cache) -> l'écran se charge et enregistre, simplement sans alerte de niveau.
   var veilleurNiveau = window.recNiveau ? window.recNiveau.creer() : null;
+  // Remise à zéro du niveau, par « Arrêter » et « Recommencer » (revue du 2026-12-02, CR-7).
+  function resetNiveau() {
+    if (veilleurNiveau) veilleurNiveau.reset();
+    niveauPlat = false;
+    niveauMinutes = 0;
+  }
   // Un SEUL préfixe à la fois, calculé depuis l'état : le partage perdu prime et
   // la parole qui revient ne l'efface pas tant que le partage n'est pas refait. Le
-  // niveau plat porte le préfixe « muet », sauf cause précise connue (`sourceAvert`).
+  // niveau plat porte le préfixe « muet », sauf cause précise connue (`sourceAvert`)
+  // et sauf onglet partagé (décision de l'utilisateur du 2026-12-02 : la mesure porte
+  // sur le micro seul, la voix distante passe par l'onglet ; le verdict serveur reste).
   function majTitre() {
     var prefixe = partagePerdu ? PARTAGE_TITLE_PREFIX
-      : ((noSpeechActive || (niveauPlat && !sourceAvert)) ? NOSPEECH_TITLE_PREFIX : null);
+      : ((noSpeechActive || (niveauPlat && !sourceAvert && !i2dAudioSource.tabActive())) ? NOSPEECH_TITLE_PREFIX : null);
     if (prefixe === null) {
       if (titreOrigine !== null) { document.title = titreOrigine; titreOrigine = null; }
       return;
@@ -996,8 +1022,9 @@
   function rendreAlerte() {
     // Story 2.3 : même clé `muet` (donc même texte, une seule annonce) pour le verdict
     // serveur ET le niveau plat ; « micro coupé » (`sourceAvert`) reste la cause précise.
+    // Onglet partagé : le niveau (micro seul) se tait, le verdict serveur reste (2026-12-02).
     var cle = partagePerdu ? 'partage'
-      : ((noSpeechActive || (niveauPlat && !sourceAvert)) ? 'muet' : (sourceAvert ? 'source' : null));
+      : ((noSpeechActive || (niveauPlat && !sourceAvert && !i2dAudioSource.tabActive())) ? 'muet' : (sourceAvert ? 'source' : null));
     if (cle === null) {
       noSpeechBannerEl.hidden = true;
       noSpeechFixBtn.hidden = true;
@@ -1029,11 +1056,12 @@
           : "Vérifie le micro sélectionné et le volume de la salle.");
     }
     // Verdict serveur (seul ou avec le niveau) : le texte existant ; niveau plat seul :
-    // ses minutes mesurées (Story 2.3). Puis l'erreur de re-partage, séparée d'une espace.
+    // ses minutes mesurées (Story 2.3), sous le même terme que la clé et le titre (jamais
+    // onglet partagé). Puis l'erreur de re-partage, séparée d'une espace.
     var duree = noSpeechActive
       ? 'Silence depuis ~' + Math.max(1, Math.round(noSpeechStreak * SEGMENT_MS / 60000)) +
         ' min (' + noSpeechStreak + ' segments).'
-      : (niveauPlat ? 'Silence depuis ~' + niveauMinutes + ' min.' : '');
+      : ((niveauPlat && !sourceAvert && !i2dAudioSource.tabActive()) ? 'Silence depuis ~' + niveauMinutes + ' min.' : '');
     noSpeechDurationEl.textContent = duree + (duree && partageErreur ? ' ' : '') + partageErreur;
     positionnerAlerte();
     majTitre();
@@ -1481,19 +1509,7 @@
       appendTranscript(texte);
       return;
     }
-    transcriptSoFar = transcriptSoFar.slice(0, pos) + texte + transcriptSoFar.slice(pos + marker.length);
-    transcriptEl.value = transcriptSoFar;
-    transcriptHidden.value = transcriptSoFar;
-    var delta = texte.length - marker.length;
-    // Même recalage de la frontière en vol que `replaceLostMarker` (R3-M4).
-    if (flightSliceEnd >= 0 && pos < flightSliceEnd) flightSliceEnd += delta;
-    if (pos < coveredLen) {
-      // Même recalage que `replaceLostMarker` — sans lui, la fin déjà couverte
-      // repasserait dans le reliquat et produirait des tours dupliqués à la fusion.
-      coveredLen += delta;
-    }
-    refreshSegmentTail();
-    persistDraft();  // 4e site où le texte et le curseur bougent (revue 2026-09-08, F9)
+    substituerMarqueur(pos, marker, texte);
   }
 
   // Job d'extraction pour un texte récupéré hors séquence — n'avance PAS
@@ -1986,7 +2002,7 @@
         // jamais le `detail` du serveur dans la transcription.
         ctx.cause = { statut: result.status, code: muet ? 'no_speech' : undefined };
         if (muet) marquerSilence(lostId);
-        else keepLostSegment(blob, detail, lostId, !muet, segId, false, ctx.cause);
+        else keepLostSegment(blob, detail, lostId, true, segId, false, ctx.cause);  // muet traité au-dessus : bloquant
         settle();
       }, function (err) {
         // .then(ok, ko) et non .catch: une exception DANS le traitement du résultat
@@ -3058,8 +3074,7 @@
 
   stopBtn.addEventListener('click', function () {
     recordingActive = false;
-    if (veilleurNiveau) veilleurNiveau.reset();
-    niveauPlat = false; niveauMinutes = 0;  // Story 2.3 : le niveau aussi
+    resetNiveau();  // Story 2.3 : le niveau aussi
     resetNoSpeech(true);  // l'alerte ne parle que d'un enregistrement EN COURS
     clearInterval(rotationTimer);
     clearInterval(backupRotationTimer);
@@ -3147,8 +3162,7 @@
     masquerCompletude();
     lostRetryBlocking = 0;
     refreshLostBanner();
-    if (veilleurNiveau) veilleurNiveau.reset();
-    niveauPlat = false; niveauMinutes = 0;  // Story 2.3 : plus de niveau plat à signaler
+    resetNiveau();  // Story 2.3 : plus de niveau plat à signaler
     resetNoSpeech(true);
     hideFileRetry();
     // L'onglet « Répartition (Q/R) » fait partie de la session jetée : sans ce

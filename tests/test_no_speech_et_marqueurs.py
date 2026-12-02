@@ -173,11 +173,11 @@ def test_strip_segment_markers_marqueurs_seuls_donne_vide() -> None:
 
 
 # --- Story 2.3 (AC2.3.3) : marqueur de plage de silence « ‖ [N min sans parole détectée] » ---
-# Le glyphe est TOUJOURS écrit en échappement (jamais littéral) : U+2016, présent dans DejaVu,
+# Le glyphe est TOUJOURS écrit en échappement dans le code (jamais littéral, CR-10) : U+2016, présent dans DejaVu,
 # Arial et Segoe UI (⏸ ne l'est pas). Grammaire pinnée des deux côtés : glyphe, une espace, `[`,
 # libellé sans `]`/CR/LF, `]`. Ces textes ne contiennent AUCUN `⚠` : la garde historique
 # `"⚠" not in text` (ai_common.py:202) sortait avant le motif.
-GLYPHE_SILENCE = "‖"
+GLYPHE_SILENCE = "\u2016"
 
 
 def _marqueur_silence(libelle: str = "3 min sans parole détectée") -> str:
@@ -241,6 +241,21 @@ def test_strip_preserve_ce_qui_n_est_pas_un_marqueur(text: str) -> None:
     ligne, ce n'est pas un marqueur, et le texte revient STRICTEMENT inchangé."""
     # P1: motif trop large (glyphe seul, ou « silence » entre crochets, ou libellé multi-lignes)
     assert strip_segment_markers(text) == text
+
+
+def test_strip_marqueur_en_milieu_de_ligne_garde_les_deux_espaces() -> None:
+    """CR-11 (revue du 2026-12-02 : motif GARDÉ tel quel) : comportement mesuré, figé. En milieu de ligne, le
+    marqueur est retiré et les espaces qui l'entourent restent : DEUX espaces, rien n'est recollé."""
+    # P1: motif qui absorbe l'espace qui précède le glyphe (« Il a dit puis part. », une seule espace)
+    assert strip_segment_markers("Il a dit " + GLYPHE_SILENCE + " [x] puis part.") == "Il a dit  puis part."
+
+
+def test_strip_deux_espaces_apres_le_glyphe_n_est_pas_un_marqueur() -> None:
+    """CR-11 : la grammaire veut UNE espace entre le glyphe et `[` ; avec deux espaces, le texte revient
+    STRICTEMENT inchangé (aucune tolérance `[ \\t\\u00a0]*`, jamais `\\s*` qui traverserait un paragraphe)."""
+    # P1: tolérance `[ \t\u00a0]*` entre le glyphe et `[` (le texte à deux espaces serait nettoyé)
+    texte = "Oui. " + GLYPHE_SILENCE + "  [2 min sans parole détectée] Non."
+    assert strip_segment_markers(texte) == texte
 
 
 def test_extract_turns_najoute_jamais_les_marqueurs_de_silence_au_prompt(
@@ -437,7 +452,9 @@ def test_un_segment_refuse_en_422_garde_son_audio_et_son_bouton_de_relance(
     # 1. la branche 422 conserve l'audio (et ne fabrique plus un marqueur figé) ;
     # record-libre: 5e argument `segId` (dédup serveur, 2026-10-19) ; même contrat `!muet`.
     # record-libre (2026-10-28) : + `attente`=false et `cause` (libellé FIXE, jamais `detail`).
-    attendu = ("keepLostSegment(blob, detail, lostId, !muet, segId, false, ctx.cause)" if path_suffix == "record-libre"
+    # record-libre (CR-3, 2026-12-02) : le muet part dans `marquerSilence` juste avant (`if (muet)`), donc
+    # `!muet` valait toujours vrai dans ce `else` : `true` littéral, même contrat.
+    attendu = ("keepLostSegment(blob, detail, lostId, true, segId, false, ctx.cause)" if path_suffix == "record-libre"
                else "keepLostSegment(blob, detail, lostId, !muet)")
     assert attendu in html
     assert "appendTranscript('⚠ [segment perdu : '" not in html

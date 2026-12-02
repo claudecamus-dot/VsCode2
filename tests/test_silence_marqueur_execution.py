@@ -36,7 +36,8 @@ def _src() -> str:
 def _reelles() -> str:
     """Fonctions RÉELLES injectées APRÈS les stubs du harnais (la dernière déclaration l'emporte)."""
     src = _src()
-    noms = ["appendTranscript", "replaceLostMarker", "markLostSegmentAbandoned"]
+    # CR-1/CR-2 : les helpers de `marquerSilence` et `markLostSegmentAbandoned`, extraits avec eux.
+    noms = ["appendTranscript", "replaceLostMarker", "markLostSegmentAbandoned", "substituerMarqueur", "minutesDe"]
     if re.search(r"function\s+marquerSilence\s*\(", src):
         noms.append("marquerSilence")
     return "\n".join(_fonction(src, n) for n in noms)
@@ -81,8 +82,7 @@ def M(n: int) -> str:
 
 def test_marquerSilence_existe_et_est_extractible() -> None:
     # P1: `marquerSilence` renommée ou retirée (le producteur modèle sur markLostSegmentAbandoned n'existe plus)
-    declaree = bool(re.search(r"function\s+marquerSilence\s*\(", _src()))
-    assert declaree, "record_libre.html ne déclare pas `marquerSilence`"
+    # `_fonction` porte l'assertion (même motif) : l'assert qui la doublait est retiré (CR-17).
     _fonction(_src(), "marquerSilence")
 
 
@@ -114,7 +114,7 @@ def test_bandeau_ne_compte_pas_no_speech() -> None:
 
 def test_vrai_echec_garde_marqueur_bloquant() -> None:
     """Profil réel : plage muette, un VRAI échec (422 sans code), puis une nouvelle plage. L'échec garde son marqueur
-    bloquant « ⚠ [segment N non transcrit … relance possible] » ET son entrée bloquante ; il CLÔT la plage : le
+    bloquant « ⚠ [segment N … » ET son entrée bloquante ; il CLÔT la plage : le
     segment muet suivant ouvre un NOUVEAU marqueur (1 min)."""
     # P1: `no_speech` dans lostSegments ; l'échec bloquant ne clôt pas la plage ; échec classé muet
     r = _run("""
@@ -127,7 +127,7 @@ def test_vrai_echec_garde_marqueur_bloquant() -> None:
     texte = r["texte"]
     assert len(r["perdus"]) == 1 and r["perdus"][0]["blocking"] is True, r["perdus"]
     assert texte.count("‖ [") == 2 and M(2) in texte and M(1) in texte, texte
-    assert texte.count("⚠ [segment ") == 1 and "relance possible" in texte
+    assert texte.count("⚠ [segment ") == 1, texte   # libellé du marqueur non épinglé ici (CR-18)
     assert texte.index(M(2)) < texte.index("⚠ [segment ") < texte.index(M(1)), "ordre : 2 min, échec, 1 min"
 
 
@@ -234,12 +234,13 @@ def test_relance_bloquant_no_speech_sans_marqueur_orphelin() -> None:
 
 def _arret() -> str:
     """`arreter()` exécute le corps du VRAI gestionnaire d'« Arrêter », extrait du template. Seules ses doublures
-    inertes (minuteurs, enregistreurs, flux, boutons, `release`), absentes du harnais s33, sont fournies ici."""
+    inertes (minuteurs, enregistreurs, flux, boutons, `release`), absentes du harnais s33, sont fournies ici ;
+    `resetNiveau` (CR-7), qu'il appelle, est extraite du template avec lui."""
     try:
         from test_repartition_live import _corps_du_gestionnaire
     except ImportError:  # pragma: no cover
         from tests.test_repartition_live import _corps_du_gestionnaire
-    return r"""
+    return _fonction(_src(), "resetNiveau") + r"""
   var rotationTimer = 0, backupRotationTimer = 0, jobSubmitTimer = 0, jobRetryTimer = 0, timerId = 0;
   var segmentRecorder = null, backupRecorder = null, stream = { getTracks: function () { return []; } };
   var stopBtn = { hidden: false }, startBtn = { hidden: true }, resetBtn = { hidden: true };

@@ -28,6 +28,7 @@ def _scenario(corps: str, *, segment_ms: int = 60000, remote: bool = False,
     code = "".join(_js(_fonction(src, f)) for f in
                    ("majTitre", "positionnerAlerte", "rendreAlerte", "noteNoSpeech",
                     "resetNoSpeech"))
+    code += _js(_fonction(src, "resetNiveau"))  # CR-7 : appelée par « Arrêter » et « Recommencer », extraits ci-dessous
     stop = _corps_du_gestionnaire(src, "stopBtn.addEventListener('click'")
     perdu = "(function () %s)();" % _bloc(src, src.index("tabLost: function"))
     depart = src.index("then(function (flux)")

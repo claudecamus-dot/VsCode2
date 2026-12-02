@@ -26,10 +26,19 @@ personne ») font courir trois risques :
 ## Décision
 
 1. **Une seule clé `muet` pour les deux sources.** La clé d'alerte vaut :
-   `partagePerdu ? 'partage' : ((noSpeechActive || (niveauPlat && !sourceAvert)) ? 'muet' : (sourceAvert ? 'source' : null))`.
+   `partagePerdu ? 'partage' : ((noSpeechActive || (niveauPlat && !sourceAvert && !i2dAudioSource.tabActive())) ? 'muet' : (sourceAvert ? 'source' : null))`.
    - Le partage perdu passe d'abord, comme avant.
    - Le niveau plat CÈDE devant `sourceAvert` : un micro coupé donne trivialement un
      niveau plat, et la cause précise reste affichée.
+   - Le niveau plat se TAIT quand l'onglet est partagé (`i2dAudioSource.tabActive()`) :
+     décision de l'utilisateur du 2026-12-02 (constat A de la revue de la story). La
+     mesure porte sur le micro seul, alors que la voix distante passe par l'onglet. Le
+     verdict serveur, lui, reste. `tabActive()` est une méthode existante
+     d'`i2dAudioSource`, déjà doublée par les harnais s21 et s33 : le point 6 tient.
+   - Le même terme, `niveauPlat && !sourceAvert && !i2dAudioSource.tabActive()`, est
+     écrit inline aux trois sites : la clé, le préfixe d'onglet (point 4) et la ligne de
+     durée. Conséquence sur la durée, épinglée par un test : sous « micro coupé »
+     (`sourceAvert`), la durée du niveau (`Silence depuis ~M min.`) ne s'affiche plus.
    - Le verdict serveur garde sa préséance actuelle sur `sourceAvert` (story 2.1,
      inchangée).
 2. **Même texte d'alerte pour les deux sources.** Seul le texte de durée diffère :
@@ -41,7 +50,9 @@ personne ») font courir trois risques :
    d'égalité existante. Passer du niveau plat au verdict serveur ne change pas la clé :
    rien n'est réannoncé.
 4. **Le préfixe d'onglet « ⚠ Micro muet — »** (`majTitre`) vaut aussi pour
-   `niveauPlat && !sourceAvert`.
+   `niveauPlat && !sourceAvert && !i2dAudioSource.tabActive()`. Onglet partagé, le
+   niveau ne préfixe plus l'onglet (décision de l'utilisateur du 2026-12-02) ; le
+   verdict serveur le préfixe toujours.
 5. **Câblage.** Le crochet `niveau` est ajouté dans l'`on({…})` existant.
    - Il ignore le tick hors enregistrement (`!recordingActive`).
    - Il n'appelle `rendreAlerte()` que sur un changement d'état (`r.change`), ou sur un
@@ -78,9 +89,21 @@ personne ») font courir trois risques :
   - `test_source_avertie_garde_la_priorite_sur_le_niveau` : `sourceAvert` passe devant ;
   - `test_textes_de_duree_niveau_serveur_ou_les_deux` : les trois textes de durée ;
   - `test_niveau_reel_appele_par_le_vrai_code_inline` : crochet câblé, tick hors
-    enregistrement ignoré, minute qui avance.
+    enregistrement ignoré, minute qui avance ;
+  - `test_niveau_plat_puis_partage_reussi_alerte_tue`,
+    `test_partage_perdu_pendant_le_plat_la_cle_partage_prime`,
+    `test_sans_onglet_alerte_de_niveau_inchangee` et
+    `test_verdict_serveur_onglet_partage_alerte_muet_inchangee` : onglet partagé, le
+    niveau se tait aux trois sites et le verdict serveur reste (décision du
+    2026-12-02) ;
+  - `test_source_avertie_pendant_le_plat_aucune_duree_de_niveau` : sous `sourceAvert`,
+    aucune durée de niveau ;
+  - `test_identifiants_geles_stubs_poses_a_l_execution_du_harnais_s21` : chaque
+    identifiant gelé est doublé à l'exécution du harnais s21, à sa valeur neutre.
 - `tests/test_remise_a_zero_voix_manquante_execution.py` : remise à zéro à l'arrêt et
-  à « Recommencer » ; écran chargé sans erreur quand `recNiveau` est absent.
+  à « Recommencer » ; écran chargé sans erreur quand `recNiveau` est absent. La garde
+  `window.recNiveau ? … : null` est prouvée par mutant ; une lecture NUE de `recNiveau`
+  ne lève pas dans ce harnais, qui ne la détecte donc pas (revue du 2026-12-02).
 - `tests/test_e2e_alerte_voix_manquante.py` : vrai navigateur, faux micro au plancher,
   alerte en 110 s au plus avec `Silence depuis ~1 min.`, et arrêt qui la masque.
 - `tests/test_alerte_no_speech_s21.py` : seules des entrées neutres ajoutées
