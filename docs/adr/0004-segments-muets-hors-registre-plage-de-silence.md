@@ -56,9 +56,15 @@ là où il n'y a que du silence.
      ajouté en fin à sa place. La minute muette en cours n'est alors pas notée, et le
      segment muet suivant ouvre une nouvelle plage à « 1 min ».
 4. **Progression** : `‖ [1 min sans parole détectée]` pour le premier segment muet,
-   puis N+1 par segment muet consécutif. On calcule
+   puis N+1 par segment muet consécutif. On calcule `minutesDe(segments)`, soit
    `Math.max(1, Math.round(segments * SEGMENT_MS / 60000))`, ce qui donne exactement
-   le nombre de segments avec `SEGMENT_MS = 60000`.
+   le nombre de segments avec `SEGMENT_MS = 60000` (fonction auxiliaire de
+   `marquerSilence`, revue du 2026-12-02).
+   - La dernière tranche, partielle à l'arrêt, compte une minute pleine : un
+     enregistrement sans parole de 02:05 affiche `‖ [3 min sans parole détectée]`.
+     Écart accepté par l'utilisateur le 2026-12-02 (constat D de la revue de la
+     story) : au plus +1 min par fin de plage, sans code. Compter la dernière tranche
+     à sa durée a été écarté.
 5. **Clôture et remise à zéro.**
    - La plage se clôt sur toute issue non muette d'un segment NEUF : la parole
      transcrite, ou tout marqueur ⚠ posé après le sien (échec bloquant, mise en attente,
