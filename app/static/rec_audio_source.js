@@ -49,7 +49,8 @@
   var micNode = null, tabNode = null;
   var micAnalyser = null, tabAnalyser = null;
   var meterTimer = null;
-  var onTabLost = null, onLevels = null, onIssue = null;
+  var onTabLost = null, onLevels = null, onIssue = null, onNiveau = null;
+  var ctxMesure = null, timerMesure = null;   // Story 2.3 : mesure de niveau, voir demarrerMesure()
   var tabEnded = false;
   var partageEnCours = false;  // mutex : voir shareTab()
   // Story 3.3 (A-6) : jeton de génération, incrémenté par release(). Une demande
@@ -220,6 +221,37 @@
     return dest.stream;
   }
 
+  /* Story 2.3 (AC2.3.1) : mesure de niveau du MICRO, hors du chemin d'enregistrement.
+     Contexte audio DISTINCT de `ctx` (jamais ensureCtx/reprendre/signaler : un contexte suspendu
+     n'a pas à déclencher « l'enregistrement peut être silencieux », faux en micro seul), analyseur
+     relié à RIEN (ni dest, ni enregistreur, ni destination). Aucun tick tant que le contexte n'est pas
+     `running` (suspendu = zéros = faux « plat » : échec ouvert). Sans crochet `niveau` : rien n'est créé. */
+  function demarrerMesure() {
+    var C = window.AudioContext || window.webkitAudioContext;
+    if (!onNiveau || ctxMesure || !micStream || !C) return;
+    try {
+      var c = ctxMesure = new C();
+      var an = c.createAnalyser();
+      an.fftSize = 2048;
+      c.createMediaStreamSource(micStream).connect(an);
+      var buf = new Float32Array(an.fftSize);
+      timerMesure = setInterval(function () {
+        if (c.state !== 'running') return;
+        an.getFloatTimeDomainData(buf);
+        var somme = 0;
+        for (var i = 0; i < buf.length; i++) somme += buf[i] * buf[i];
+        var moy = somme / buf.length;
+        try { onNiveau(moy > 0 ? 10 * Math.log10(moy) : -Infinity, performance.now()); } catch (e) { /* rappel défaillant */ }
+      }, 250);
+    } catch (e) { arreterMesure(); }
+  }
+  function arreterMesure() {
+    if (timerMesure) { try { clearInterval(timerMesure); } catch (e) {} }
+    timerMesure = null;
+    if (ctxMesure) { try { ctxMesure.close(); } catch (e) {} }
+    ctxMesure = null;
+  }
+
   /* Micro seul. Détenu ici même en présentiel : la réparation en cours
      d'enregistrement (« le son de l'onglet n'est pas capté ») a besoin du micro
      d'origine pour reconstruire un mélange sans redemander la permission. */
@@ -259,6 +291,7 @@
      seul plutôt que d'empêcher tout enregistrement. */
   function acquire(remote) {
     return acquireMic().then(function (mic) {
+      demarrerMesure();
       if (!remote || !tabActive()) return mic;
       return buildMix();
     });
@@ -339,6 +372,7 @@
     // session suivante ne doit pas se la voir opposer par le mutex (Story 3.3).
     partageEnCours = false;
     stopMeters();
+    arreterMesure();
     detachTab();
     if (micNode) { try { micNode.disconnect(); } catch (e) {} }
     micNode = null;
@@ -363,6 +397,7 @@
       if (opts.tabLost) onTabLost = opts.tabLost;
       if (opts.levels) onLevels = opts.levels;
       if (opts.issue) onIssue = opts.issue;
+      if (opts.niveau) onNiveau = opts.niveau;
     }
   };
 })();
