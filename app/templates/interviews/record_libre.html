@@ -474,12 +474,11 @@
   //     5xx) : ce blob est la seule copie de cette minute de parole, quitter
   //     l'écran la perd -> le bouton d'enregistrement reste gelé (cf.
   //     updateSubmitState) tant qu'il en reste un.
-  //   • false — le serveur a répondu 422 : Whisper a bien reçu l'audio mais
-  //     n'en a rien tiré (silence, flux tronqué). L'audio est désormais
-  //     CONSERVÉ pour un rejeu (avant, il était jeté sans recours) mais ces
-  //     segments ne DOIVENT PAS geler l'enregistrement : un entretien à
-  //     distance en accumule des dizaines (90 sur la mission 16 réelle du
-  //     2026-07-30), l'entretien deviendrait impossible à enregistrer.
+  //   • false — ne gèle rien : texte reçu mais non ajouté, ou segment « en
+  //     attente » (`attente`, audio sauvegardé). Jusqu'à la Story 2.3, un 422
+  //     `no_speech` entrait ici (90 sur la mission 16 réelle du 2026-07-30) :
+  //     son blob est désormais JETÉ et la plage de silence est notée dans la
+  //     transcription (`marquerSilence`, option A du contrat du 2026-12-01).
   var lostSegments = [];
   var nextLostSegmentId = 1;
   // Vrai pendant `retryLostSegments()` SI la file en cours contient au moins un
@@ -884,6 +883,54 @@
     return lostMarkerTexts[id] || RETRY_PLAN.marqueurPerdu(id, '');
   }
 
+  // Plage de silence en cours (Story 2.3, AC2.3.3) : UN marqueur par suite de
+  // segments muets consécutifs, réécrit en place (1 min, 2 min, …). `texte` =
+  // texte EXACT du marqueur courant, cherché par `lastIndexOf` (deux plages
+  // peuvent porter le même texte) ; `gen` = génération de l'enregistrement
+  // (« Démarrer » en ouvre une neuve) ; `segments` = segments muets comptés.
+  // Close (`null`) par : parole transcrite, marqueur ⚠ posé après elle
+  // (`keepLostSegment`), marqueur introuvable, « Recommencer ». PAS par l'arrêt :
+  // le verdict tardif de la dernière tranche prolonge le même marqueur. Après
+  // restauration du brouillon elle vaut `null` : une nouvelle plage repart.
+  var plageSilence = null;
+
+  // Pose ou prolonge le marqueur de silence. Modelée sur
+  // `markLostSegmentAbandoned` (substitution, recalage de la frontière en vol et
+  // de `coveredLen`), PAS sur `replaceLostMarker` dont la branche « déjà
+  // couvert » posterait le marqueur en extraction comme du verbatim. Jamais de
+  // texte collé en fin de transcription faute de marqueur. `lostId` : relance
+  // d'un bloquant qui répond « aucune parole » — son marqueur devient un
+  // marqueur de silence d'un segment ; la plage n'est ni close ni avancée.
+  function marquerSilence(lostId) {
+    var ancien, texte, pos;
+    if (lostId) {
+      ancien = lostMarker(lostId);
+      texte = RETRY_PLAN.marqueurSilence(Math.max(1, Math.round(SEGMENT_MS / 60000)));
+      pos = transcriptSoFar.indexOf(ancien);
+      if (pos < 0) return;  // marqueur édité à la main : rien à remplacer
+    } else if (plageSilence && plageSilence.gen === backupGeneration) {
+      ancien = plageSilence.texte;
+      pos = transcriptSoFar.lastIndexOf(ancien);
+      if (pos < 0) { plageSilence = null; return; }  // édité à la main : le prochain segment muet rouvre
+      plageSilence.segments++;
+      texte = RETRY_PLAN.marqueurSilence(Math.max(1, Math.round(plageSilence.segments * SEGMENT_MS / 60000)));
+      plageSilence.texte = texte;
+    } else {
+      texte = RETRY_PLAN.marqueurSilence(Math.max(1, Math.round(SEGMENT_MS / 60000)));
+      appendTranscript(texte);
+      plageSilence = { texte: texte, gen: backupGeneration, segments: 1 };
+      return;
+    }
+    transcriptSoFar = transcriptSoFar.slice(0, pos) + texte + transcriptSoFar.slice(pos + ancien.length);
+    transcriptEl.value = transcriptSoFar;
+    transcriptHidden.value = transcriptSoFar;
+    var delta = texte.length - ancien.length;
+    if (flightSliceEnd >= 0 && pos < flightSliceEnd) flightSliceEnd += delta;
+    if (pos < coveredLen) coveredLen += delta;
+    refreshSegmentTail();
+    persistDraft();
+  }
+
   // Segments consécutifs rejetés « aucune parole détectée » (code no_speech du
   // serveur). Informatif, jamais bloquant : le bandeau prévient que la source
   // audio ne porte probablement pas la voix attendue (entretien à distance dont
@@ -900,10 +947,20 @@
   var noSpeechActive = false;  // série muette en cours (alerte « micro muet »)
   var partagePerdu = false;    // le partage du son de la réunion s'est arrêté
   var alerteKind = null;       // null | 'muet' | 'partage' : message actuellement annoncé
+  // Story 2.3 (AC2.3.1) : niveau du micro resté PLAT (décision de rec_niveau.js sur le
+  // crochet `niveau` de rec_audio_source.js) — même alerte « micro muet » que le verdict
+  // serveur, sans l'attendre (≈ 2 min au plus tôt). `niveauMinutes` : minutes de plat.
+  var niveauPlat = false;
+  var niveauMinutes = 0;
+  // Échec OUVERT au chargement (contrat, P-i) : rec_niveau.js absent (JS périmé en
+  // cache) -> l'écran se charge et enregistre, simplement sans alerte de niveau.
+  var veilleurNiveau = window.recNiveau ? window.recNiveau.creer() : null;
   // Un SEUL préfixe à la fois, calculé depuis l'état : le partage perdu prime et
-  // la parole qui revient ne l'efface pas tant que le partage n'est pas refait.
+  // la parole qui revient ne l'efface pas tant que le partage n'est pas refait. Le
+  // niveau plat porte le préfixe « muet », sauf cause précise connue (`sourceAvert`).
   function majTitre() {
-    var prefixe = partagePerdu ? PARTAGE_TITLE_PREFIX : (noSpeechActive ? NOSPEECH_TITLE_PREFIX : null);
+    var prefixe = partagePerdu ? PARTAGE_TITLE_PREFIX
+      : ((noSpeechActive || (niveauPlat && !sourceAvert)) ? NOSPEECH_TITLE_PREFIX : null);
     if (prefixe === null) {
       if (titreOrigine !== null) { document.title = titreOrigine; titreOrigine = null; }
       return;
@@ -937,7 +994,10 @@
   // de re-partage vivent dans la région polie. Un re-partage réussi n'efface PAS l'alerte
   // « micro muet » : seul un segment porteur de parole la lève (Story 3.3, AC3.3.3).
   function rendreAlerte() {
-    var cle = partagePerdu ? 'partage' : (noSpeechActive ? 'muet' : (sourceAvert ? 'source' : null));
+    // Story 2.3 : même clé `muet` (donc même texte, une seule annonce) pour le verdict
+    // serveur ET le niveau plat ; « micro coupé » (`sourceAvert`) reste la cause précise.
+    var cle = partagePerdu ? 'partage'
+      : ((noSpeechActive || (niveauPlat && !sourceAvert)) ? 'muet' : (sourceAvert ? 'source' : null));
     if (cle === null) {
       noSpeechBannerEl.hidden = true;
       noSpeechFixBtn.hidden = true;
@@ -968,11 +1028,13 @@
             "l'onglet ». L'enregistrement continue pendant l'opération."
           : "Vérifie le micro sélectionné et le volume de la salle.");
     }
-    noSpeechDurationEl.textContent = [
-      noSpeechActive ? 'Silence depuis ~' + Math.max(1, Math.round(noSpeechStreak * SEGMENT_MS / 60000)) +
-        ' min (' + noSpeechStreak + ' segments).' : '',
-      partageErreur
-    ].filter(Boolean).join(' ');
+    // Verdict serveur (seul ou avec le niveau) : le texte existant ; niveau plat seul :
+    // ses minutes mesurées (Story 2.3). Puis l'erreur de re-partage, séparée d'une espace.
+    var duree = noSpeechActive
+      ? 'Silence depuis ~' + Math.max(1, Math.round(noSpeechStreak * SEGMENT_MS / 60000)) +
+        ' min (' + noSpeechStreak + ' segments).'
+      : (niveauPlat ? 'Silence depuis ~' + niveauMinutes + ' min.' : '');
+    noSpeechDurationEl.textContent = duree + (duree && partageErreur ? ' ' : '') + partageErreur;
     positionnerAlerte();
     majTitre();
   }
@@ -1031,6 +1093,17 @@
     levels: function (mic, tab) {
       micMeterEl.style.width = Math.round(mic * 100) + '%';
       tabMeterEl.style.width = Math.round(tab * 100) + '%';
+    },
+    // Story 2.3 (AC2.3.1) : niveau du micro en dBFS (≈ 4 ticks/s). Hors enregistrement
+    // rien à alerter (il n'existe pas d'état « pause » sur cet écran). L'alerte n'est
+    // redessinée qu'à la bascule plat/non plat ou quand la minute de plat avance.
+    niveau: function (dbfs, tMs) {
+      if (!recordingActive || !veilleurNiveau) return;
+      var r = veilleurNiveau.niveau(dbfs, tMs);
+      var minuteAvance = r.plat && r.minutes !== niveauMinutes;
+      niveauPlat = r.plat;
+      niveauMinutes = r.minutes;
+      if (r.change || minuteAvance) rendreAlerte();
     },
     tabLost: function () {
       // Partage arrêté (bouton « Arrêter le partage », onglet fermé). Pendant
@@ -1120,6 +1193,7 @@
       rendreAlerte();
       if (recordingActive) statusEl.textContent = 'Enregistrement en cours — son de la réunion capté.';
       remoteModeEl.checked = true;
+      memoriserDistance();   // l'assignation programmatique ne déclenche pas `change`
       remoteBypass = false;
       refreshSource();
     }).catch(function (err) {
@@ -1135,7 +1209,22 @@
     });
   }
 
+  // Story 2.3 (AC2.3.4) : la case « à distance » est mémorisée dans le navigateur
+  // ('1' / '0'). Stockage indisponible (navigation privée, quota) : jamais
+  // bloquant, la case retombe décochée — le défaut. Cocher ne change pas la
+  // condition de démarrage : il faut toujours la piste d'onglet ou la dérogation.
+  var CLE_A_DISTANCE = 'i2d:rec-a-distance';
+  function memoriserDistance() {
+    try { window.localStorage.setItem(CLE_A_DISTANCE, remoteModeEl.checked ? '1' : '0'); }
+    catch (e) { /* stockage indisponible : préférence non retenue */ }
+  }
+  function relireDistance() {
+    try { remoteModeEl.checked = window.localStorage.getItem(CLE_A_DISTANCE) === '1'; }
+    catch (e) { remoteModeEl.checked = false; }
+  }
+
   remoteModeEl.addEventListener('change', function () {
+    memoriserDistance();
     remoteBypass = false;
     refreshSource();
     if (!remoteModeEl.checked) return;
@@ -1162,11 +1251,15 @@
     refreshSource();
   });
 
-  refreshSource();   // état initial déterministe (panneau replié, bouton ouvert)
+  // Relue AVANT l'état initial (le panneau suit la case) et SANS rejouer
+  // `change`, qui demanderait le micro dès le chargement de la page.
+  relireDistance();
+  refreshSource();   // état initial déterministe (panneau et bouton suivent la case relue)
 
   // Conserve l'audio d'un segment non abouti pour un rejeu manuel. Appelée par
   // les DEUX natures d'échec (cf. `lostSegments`) : jeter le blob laissait un
   // trou définitif dans la transcription, sans aucune issue que la ressaisie.
+  // Jamais pour un 422 `no_speech` (Story 2.3) : rien à rejouer, cf. `marquerSilence`.
   function keepLostSegment(blob, reason, lostId, blocking, segId, attente, cause) {
     var id = lostId || nextLostSegmentId++;
     // `gen` : génération de l'enregistrement auquel cette parole appartient.
@@ -1184,6 +1277,7 @@
     // Marqueur posé une seule fois : sur une relance (lostId) il est déjà dans
     // le texte, à la place exacte où le rejeu réinsérera la parole.
     if (!lostId) {
+      plageSilence = null;  // un marqueur ⚠ posé après la plage de silence la clôt
       lostMarkerTexts[id] = RETRY_PLAN.marqueurPerdu(id, RETRY_PLAN.raisonMarqueur(reason, cause));
       appendTranscript(lostMarker(id));
     }
@@ -1225,9 +1319,8 @@
                 + 'l’audio est sauvegardé, relance-' + (nAttente > 1 ? 'les' : 'le') + ' ci-dessous ou depuis la fiche. '
               : '')
             + (n > nAttente
-              ? 'Les autres ont bien atteint le serveur, qui n’y a pas détecté de parole : '
-                + 'les relancer rendra le même résultat tant que la transcription n’est pas '
-                + 'reconfigurée. Leur audio reste gardé ici au cas où.'
+              ? 'Les autres ne bloquent pas l’enregistrement de l’entretien : leur audio '
+                + 'reste gardé ici, la relance reste possible.'
               : ''));
     // Une ligne par segment, avec son bouton : le « bout de ligne » demandé.
     // PLAFONNÉE : un entretien à distance dont le micro ne capte rien produit un
@@ -1257,7 +1350,7 @@
       var info = document.createElement('li');
       info.className = 'muted';
       info.textContent = '… ' + (lostSegments.length - visibles.length)
-        + ' segment(s) sans parole détectée non affiché(s) — '
+        + ' autre(s) segment(s) non affiché(s) — '
         + (recordingActive
             ? 'utilise « Relancer tous les segments » une fois l’enregistrement arrêté.'
             : 'utilise « Relancer tous les segments ».');
@@ -1833,7 +1926,7 @@
         if (result.ok && result.data.text) {
           try {
             if (lostId) replaceLostMarker(lostId, result.data.text);
-            else appendTranscript(result.data.text);
+            else { plageSilence = null; appendTranscript(result.data.text); }  // la parole clôt la plage de silence
           } catch (e) {
             // Texte reçu mais non ajouté: ne jamais le perdre sans trace (non bloquant, relançable).
             console.error('segment: texte reçu non ajouté', e);
@@ -1870,9 +1963,10 @@
         // `TranscriptionError`, pas seulement l'absence de parole :
         //   • code 'no_speech' : Whisper a analysé l'audio et n'y a trouvé
         //     aucune parole (silence, mauvaise source). Rejouer les MÊMES
-        //     octets rendra le même résultat -> conservé pour rejeu, mais NON
-        //     bloquant (un entretien à distance en accumule des dizaines, cf.
-        //     mission 16 : geler l'écran le rendrait inenregistrable).
+        //     octets rendra le même résultat -> blob JETÉ (Story 2.3, option A),
+        //     la plage est notée dans la transcription par `marquerSilence`,
+        //     jamais bloquante (un entretien à distance en accumule des
+        //     dizaines, cf. mission 16 : geler l'écran le rendrait inenregistrable).
         //   • tout autre 422 (« Aucun enregistrement reçu. », « Échec de la
         //     transcription : … » d'un worker tué par la pression mémoire) :
         //     l'audio est intact, c'est le TRAITEMENT qui a échoué — une
@@ -1891,7 +1985,8 @@
         // Raison du marqueur = libellé FIXE d'après le statut (rec_retry.js),
         // jamais le `detail` du serveur dans la transcription.
         ctx.cause = { statut: result.status, code: muet ? 'no_speech' : undefined };
-        keepLostSegment(blob, detail, lostId, !muet, segId, false, ctx.cause);
+        if (muet) marquerSilence(lostId);
+        else keepLostSegment(blob, detail, lostId, !muet, segId, false, ctx.cause);
         settle();
       }, function (err) {
         // .then(ok, ko) et non .catch: une exception DANS le traitement du résultat
@@ -2963,6 +3058,8 @@
 
   stopBtn.addEventListener('click', function () {
     recordingActive = false;
+    if (veilleurNiveau) veilleurNiveau.reset();
+    niveauPlat = false; niveauMinutes = 0;  // Story 2.3 : le niveau aussi
     resetNoSpeech(true);  // l'alerte ne parle que d'un enregistrement EN COURS
     clearInterval(rotationTimer);
     clearInterval(backupRotationTimer);
@@ -3019,6 +3116,7 @@
     finalizing = false;
     finalizingRecorders = 0;
     backupGeneration++;  // une tranche encore en vol ne repeuplera pas l'affichage remis à zéro
+    plageSilence = null;  // la transcription est vidée : plus de marqueur de silence à prolonger
     // Budget de relance des tranches d'extraction : par SESSION, pas par
     // chargement de page (revue du 2026-09-08, F2 — sinon la 2e session
     // repartait avec le compteur de la 1re et ne relançait plus rien).
@@ -3049,6 +3147,8 @@
     masquerCompletude();
     lostRetryBlocking = 0;
     refreshLostBanner();
+    if (veilleurNiveau) veilleurNiveau.reset();
+    niveauPlat = false; niveauMinutes = 0;  // Story 2.3 : plus de niveau plat à signaler
     resetNoSpeech(true);
     hideFileRetry();
     // L'onglet « Répartition (Q/R) » fait partie de la session jetée : sans ce

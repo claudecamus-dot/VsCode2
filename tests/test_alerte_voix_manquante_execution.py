@@ -151,19 +151,19 @@ global.window = global.window || {};
 const NIVEAU = require(__MODULE__);
 Object.assign(bac, { veilleurNiveau: NIVEAU.creer() });
 const cb = jouer(__CROCHET__);
-const tick = (db, k) => cb(db, 1000 + 250 * k);
+const pas = (db, k) => cb(db, 1000 + 250 * k);
 jouer('recordingActive = false');
-for (let k = 0; k < 400; k++) tick(-61, k);                        // hors enregistrement : ignores
+for (let k = 0; k < 400; k++) pas(-61, k);                        // hors enregistrement : ignores
 out.hors_enregistrement = { cache: el('b').hidden, titre: titre() };
 jouer('recordingActive = true');
-for (let k = 0; k < 359; k++) tick(-61, 400 + k);
+for (let k = 0; k < 359; k++) pas(-61, 400 + k);
 out.avant = { cache: el('b').hidden, titre: titre(), ecritures };
-tick(-61, 759);                                                    // le 360e tick valide : la fenetre est pleine
+pas(-61, 759);                                                    // le 360e tick valide : la fenetre est pleine
 out.plat = { cache: el('b').hidden, titre: titre(), texte: el('t').textContent, duree: el('d').textContent,
              ecritures, serie: jouer('noSpeechStreak'), plat: jouer('niveauPlat'), minutes: jouer('niveauMinutes') };
-for (let k = 760; k < 885; k++) tick(-61, k);                      // jusqu'a la 2e minute de plat
+for (let k = 760; k < 885; k++) pas(-61, k);                      // jusqu'a la 2e minute de plat
 out.minute2 = { duree: el('d').textContent, ecritures };
-for (let k = 885; k < 895; k++) tick(-30, k);                      // 10 ticks de parole forte : fin du plat (>= -47 dBFS)
+for (let k = 885; k < 895; k++) pas(-30, k);                      // 10 ticks de parole forte : fin du plat (>= -47 dBFS)
 out.fin = { cache: el('b').hidden, titre: titre(), plat: jouer('niveauPlat') };
 """.replace("__MODULE__", json.dumps(str(REC_NIVEAU))).replace("__CROCHET__", json.dumps(_crochet_niveau()))
     r = _scenario(corps)
