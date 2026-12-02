@@ -65,6 +65,7 @@ def _upload(scenario: str) -> dict:
     base = base.replace(_STUBS_ALERTE, "")
     alerte = "\n".join(_fonction(src, f) for f in
                        ("majTitre", "positionnerAlerte", "rendreAlerte", "noteNoSpeech", "resetNoSpeech"))
+    alerte += "\n" + "\n".join(_fonction(src, f) for f in ("niveauAlerte", "minutesDe"))  # re-revue RR-5 / RR-4
     reel = _ALERTE_REELLE % {"pref": json.dumps(PREFIXE), "part": json.dumps(PARTAGE), "alerte": alerte,
                              "perdu": _bloc(src, src.index("tabLost: function"))}
     script = base % {

@@ -374,3 +374,133 @@ out.derogation = acquis();
     assert "pas encore capté" in r["sans_onglet"]["statut"]
     assert r["avec_onglet"] == [True]
     assert r["derogation"] == [True, False]
+
+
+# --------------------------------------------------------------------------- #
+# Re-revue du 2026-12-02 : RR-3 (redessin sur `mute`/`unmute` de la piste d'onglet), RR-4 (`minutesDe` dans la
+# bannière), RR-5 (`niveauAlerte()`, un seul terme aux trois sites)
+# --------------------------------------------------------------------------- #
+def _crochets() -> str:
+    """L'objet RÉEL passé à `i2dAudioSource.on({…})`, extrait du template et évaluable dans le bac s21 : un crochet
+    absent y vaut `undefined` (assertion lisible), jamais une doublure truthy."""
+    src = _sans_commentaires(LIBRE.read_text(encoding="utf-8"))
+    return "(%s)" % _bloc(src, src.index("i2dAudioSource.on("))
+
+
+def test_piste_onglet_coupee_puis_rendue_alerte_redessinee_aussitot() -> None:
+    """RR-3 : en enregistrement, niveau plat, onglet partagé (alerte tue). La piste de l'onglet passe `muted`
+    (`tabActive()` faux, sans `ended`) : le VRAI crochet `tabEtat` redessine AUSSITÔT l'alerte `muet` et le
+    préfixe, sans tick de niveau ni minute qui avance. Elle revient : alerte masquée, préfixe retiré, niveau
+    toujours plat. Coupée de nouveau puis partage arrêté (`ended`) : clé `partage` et son préfixe."""
+    # P1: `tabEtat` sans `rendreAlerte()` (titre, clé et durée périmés jusqu'à la minute suivante) ; crochet non câblé
+    corps = """
+let tabActif = true;
+bac.i2dAudioSource.tabActive = function () { return tabActif; };
+const h = jouer(__CROCHETS__);
+const etat = () => { if (typeof h.tabEtat === 'function') h.tabEtat(); };
+out.crochet = typeof h.tabEtat;
+jouer('niveauPlat = true; niveauMinutes = 2; rendreAlerte();');
+out.partage = { cache: el('b').hidden, titre: titre() };
+tabActif = false; etat();                                          // la piste de l'onglet se coupe
+out.coupe = { cache: el('b').hidden, titre: titre(), duree: el('d').textContent, minutes: jouer('niveauMinutes') };
+tabActif = true; etat();                                           // elle revient
+out.rendue = { cache: el('b').hidden, titre: titre(), duree: el('d').textContent, plat: jouer('niveauPlat') };
+tabActif = false; etat();                                          // coupée de nouveau...
+h.tabLost();                                                       // ...puis le partage s'arrête (`ended`)
+out.fin = { titre: titre(), cle: jouer('alerteKind'), texte: el('t').textContent };
+""".replace("__CROCHETS__", json.dumps(_crochets()))
+    r = _scenario(corps, remote=True)
+    assert r["crochet"] == "function", "crochet `tabEtat` absent de i2dAudioSource.on({…}) de record_libre.html"
+    assert r["partage"] == {"cache": True, "titre": TITRE}, r["partage"]
+    assert r["coupe"] == {"cache": False, "titre": PREFIXE + TITRE, "duree": "Silence depuis ~2 min.", "minutes": 2}, \
+        "piste coupée : alerte, préfixe et durée AUSSITÔT, sans minute qui avance : %s" % r["coupe"]
+    assert r["rendue"] == {"cache": True, "titre": TITRE, "duree": "", "plat": True}, r["rendue"]
+    assert r["fin"]["titre"] == PARTAGE + TITRE and r["fin"]["cle"] == "partage", r["fin"]
+    assert "partage du son" in r["fin"]["texte"], r["fin"]
+
+
+def test_tab_etat_hors_enregistrement_rafraichit_le_panneau_sans_rendre_l_alerte() -> None:
+    """RR-3 : `tabEtat` a la forme de `tabLost` sans `partagePerdu`. Hors enregistrement : le panneau de source
+    est rafraîchi (`refreshSource`), l'alerte n'est pas rendue. En enregistrement : les deux."""
+    # P1: `tabEtat` sans `refreshSource()` ; `rendreAlerte()` appelée aussi hors enregistrement
+    corps = """
+const h = jouer(__CROCHETS__);
+const etat = () => { if (typeof h.tabEtat === 'function') h.tabEtat(); };
+out.crochet = typeof h.tabEtat;
+let rafraichis = 0, rendus = 0;
+bac.refreshSource = function () { rafraichis++; };
+const vraie = bac.rendreAlerte;
+bac.rendreAlerte = function () { rendus++; return vraie(); };
+jouer('recordingActive = false'); etat();
+out.hors = { rafraichis: rafraichis, rendus: rendus, partage: jouer('partagePerdu') };
+jouer('recordingActive = true'); etat();
+out.en_cours = { rafraichis: rafraichis, rendus: rendus, partage: jouer('partagePerdu') };
+""".replace("__CROCHETS__", json.dumps(_crochets()))
+    r = _scenario(corps)
+    assert r["crochet"] == "function", "crochet `tabEtat` absent de i2dAudioSource.on({…}) de record_libre.html"
+    assert r["hors"] == {"rafraichis": 1, "rendus": 0, "partage": False}, \
+        "hors enregistrement : panneau rafraîchi, alerte NON rendue : %s" % r["hors"]
+    assert r["en_cours"] == {"rafraichis": 2, "rendus": 1, "partage": False}, \
+        "en enregistrement : panneau ET alerte, sans partage perdu : %s" % r["en_cours"]
+
+
+def test_avant_enregistrement_demarrer_suit_la_piste_onglet_coupee() -> None:
+    """RR-3, conséquence épinglée : AVANT l'enregistrement, le VRAI `tabEtat` (script inline ENTIER, VRAIS
+    `refreshSource` et `sourceReady`) fait suivre « Démarrer » à la piste d'onglet : coupée -> désactivé avec son
+    titre existant, panneau « ✗ non capté » ; rendue -> réactivé, « ✓ capté »."""
+    # P1: `tabEtat` sans `refreshSource()` (« Démarrer » reste actif sur une piste coupée)
+    r = _ecran("store['i2d:rec-a-distance'] = '1'; const crochets = [];\n"
+               "bac.i2dAudioSource.on = function (o) { crochets.push(o); };", r"""
+const h = crochets.length ? crochets[crochets.length - 1] : {};
+const etat = () => { if (typeof h.tabEtat === 'function') h.tabEtat(); };
+const lire = () => ({ desactive: el('rec-start').disabled, titre: String(el('rec-start').title),
+                      onglet: el('rec-tab-state').textContent });
+out.crochet = typeof h.tabEtat;
+tabActif = true; etat(); out.capte = lire();
+tabActif = false; etat(); out.coupe = lire();
+tabActif = true; etat(); out.rendue = lire();
+""")
+    assert r["erreur"] is None, r["erreur"]
+    assert r["crochet"] == "function", "crochet `tabEtat` absent de i2dAudioSource.on({…}) de record_libre.html"
+    assert r["capte"] == {"desactive": False, "titre": "", "onglet": "✓ capté"}, r["capte"]
+    assert r["coupe"]["desactive"] is True and "pas encore capté" in r["coupe"]["titre"], r["coupe"]
+    assert r["coupe"]["onglet"] == "✗ non capté", r["coupe"]
+    assert r["rendue"] == r["capte"], "piste rendue : « Démarrer » réactivé : %s" % r["rendue"]
+
+
+def test_banniere_du_verdict_serveur_arrondit_comme_les_marqueurs() -> None:
+    """RR-4 : la bannière du verdict serveur compte ses minutes par `minutesDe`, la fonction des marqueurs de
+    silence. 2 segments de 75 s = 2,5 min -> « ~3 min ». Une doublure de `minutesDe` change la bannière : il ne
+    reste aucune copie inline de la formule."""
+    # P1: `minutesDe` en Math.floor (« ~2 min ») ; bannière revenue à sa formule inline (ne suit plus minutesDe)
+    r = _scenario("""
+muet(2);
+out.banniere = el('d').textContent;
+out.marqueur = jouer('minutesDe(2)');
+const appels = [];
+bac.minutesDe = function (n) { appels.push(n); return 9; };
+muet(1);
+out.doublure = { duree: el('d').textContent, appels: appels.slice() };
+""", segment_ms=75000)
+    assert r["banniere"] == "Silence depuis ~3 min (2 segments).", r["banniere"]
+    assert r["marqueur"] == 3, "minutesDe(2) à 75 s : 2,5 min arrondies à 3, comme la bannière"
+    assert r["doublure"] == {"duree": "Silence depuis ~9 min (3 segments).", "appels": [3]}, \
+        "la bannière ne lit pas minutesDe : %s" % r["doublure"]
+
+
+def test_les_trois_sites_lisent_le_meme_terme_niveau_alerte() -> None:
+    """RR-5 : clé, préfixe d'onglet et ligne de durée lisent LE même terme, `niveauAlerte()`. Une doublure du terme
+    pilote les trois sites ensemble : vrai sans niveau plat -> alerte, préfixe, durée ; faux avec niveau plat ->
+    rien. Le corps réel du terme est épinglé par les tests de l'onglet et de `sourceAvert` ci-dessus."""
+    # P1: un site revenu au terme inline (la clé, le préfixe ou la durée ne suit plus `niveauAlerte()`)
+    r = _scenario("""
+let terme = true;
+bac.niveauAlerte = function () { return terme; };
+jouer('niveauPlat = false; niveauMinutes = 4; rendreAlerte();');
+out.vrai = { cache: el('b').hidden, titre: titre(), duree: el('d').textContent };
+terme = false;
+jouer('niveauPlat = true; rendreAlerte();');
+out.faux = { cache: el('b').hidden, titre: titre(), duree: el('d').textContent };
+""")
+    assert r["vrai"] == {"cache": False, "titre": PREFIXE + TITRE, "duree": "Silence depuis ~4 min."}, r["vrai"]
+    assert r["faux"] == {"cache": True, "titre": TITRE, "duree": ""}, r["faux"]

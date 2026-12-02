@@ -979,14 +979,20 @@
     niveauPlat = false;
     niveauMinutes = 0;
   }
+  // LE terme de l'alerte de niveau, lu aux trois sites : clé de `rendreAlerte`, préfixe
+  // de `majTitre`, ligne de durée (re-revue RR-5, 2026-12-02). Le niveau plat cède
+  // devant la cause précise (`sourceAvert`) et se tait onglet partagé (décision de
+  // l'utilisateur du 2026-12-02 : la mesure porte sur le micro seul, la voix distante
+  // passe par l'onglet ; le verdict serveur reste).
+  function niveauAlerte() {
+    return niveauPlat && !sourceAvert && !i2dAudioSource.tabActive();
+  }
   // Un SEUL préfixe à la fois, calculé depuis l'état : le partage perdu prime et
   // la parole qui revient ne l'efface pas tant que le partage n'est pas refait. Le
-  // niveau plat porte le préfixe « muet », sauf cause précise connue (`sourceAvert`)
-  // et sauf onglet partagé (décision de l'utilisateur du 2026-12-02 : la mesure porte
-  // sur le micro seul, la voix distante passe par l'onglet ; le verdict serveur reste).
+  // niveau plat porte le préfixe « muet » sous `niveauAlerte()`.
   function majTitre() {
     var prefixe = partagePerdu ? PARTAGE_TITLE_PREFIX
-      : ((noSpeechActive || (niveauPlat && !sourceAvert && !i2dAudioSource.tabActive())) ? NOSPEECH_TITLE_PREFIX : null);
+      : ((noSpeechActive || niveauAlerte()) ? NOSPEECH_TITLE_PREFIX : null);
     if (prefixe === null) {
       if (titreOrigine !== null) { document.title = titreOrigine; titreOrigine = null; }
       return;
@@ -1024,7 +1030,7 @@
     // serveur ET le niveau plat ; « micro coupé » (`sourceAvert`) reste la cause précise.
     // Onglet partagé : le niveau (micro seul) se tait, le verdict serveur reste (2026-12-02).
     var cle = partagePerdu ? 'partage'
-      : ((noSpeechActive || (niveauPlat && !sourceAvert && !i2dAudioSource.tabActive())) ? 'muet' : (sourceAvert ? 'source' : null));
+      : ((noSpeechActive || niveauAlerte()) ? 'muet' : (sourceAvert ? 'source' : null));
     if (cle === null) {
       noSpeechBannerEl.hidden = true;
       noSpeechFixBtn.hidden = true;
@@ -1055,13 +1061,13 @@
             "l'onglet ». L'enregistrement continue pendant l'opération."
           : "Vérifie le micro sélectionné et le volume de la salle.");
     }
-    // Verdict serveur (seul ou avec le niveau) : le texte existant ; niveau plat seul :
-    // ses minutes mesurées (Story 2.3), sous le même terme que la clé et le titre (jamais
-    // onglet partagé). Puis l'erreur de re-partage, séparée d'une espace.
+    // Verdict serveur (seul ou avec le niveau) : le texte existant, minutes arrondies comme
+    // les marqueurs (`minutesDe`, re-revue RR-4) ; niveau plat seul : ses minutes mesurées
+    // (Story 2.3), sous `niveauAlerte()` comme la clé et le titre (jamais onglet partagé).
+    // Puis l'erreur de re-partage, séparée d'une espace.
     var duree = noSpeechActive
-      ? 'Silence depuis ~' + Math.max(1, Math.round(noSpeechStreak * SEGMENT_MS / 60000)) +
-        ' min (' + noSpeechStreak + ' segments).'
-      : ((niveauPlat && !sourceAvert && !i2dAudioSource.tabActive()) ? 'Silence depuis ~' + niveauMinutes + ' min.' : '');
+      ? 'Silence depuis ~' + minutesDe(noSpeechStreak) + ' min (' + noSpeechStreak + ' segments).'
+      : (niveauAlerte() ? 'Silence depuis ~' + niveauMinutes + ' min.' : '');
     noSpeechDurationEl.textContent = duree + (duree && partageErreur ? ' ' : '') + partageErreur;
     positionnerAlerte();
     majTitre();
@@ -1143,6 +1149,15 @@
         partageErreur = '';
         rendreAlerte();
       }
+    },
+    // Re-revue RR-3 (décision du 2026-12-02) : la piste de l'onglet passe `muted` ou revient,
+    // sans `ended`. `tabActive()` a basculé : panneau de source et alerte (clé, titre, durée)
+    // redessinés tout de suite, pas à la minute suivante. Une piste coupée n'est PAS un partage
+    // perdu : `partagePerdu` n'est pas touché. Hors enregistrement, `refreshSource()` fait
+    // suivre « Démarrer » à `sourceReady()`.
+    tabEtat: function () {
+      refreshSource();
+      if (recordingActive) rendreAlerte();
     }
   });
 

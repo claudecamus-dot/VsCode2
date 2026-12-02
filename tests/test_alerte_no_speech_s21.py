@@ -29,6 +29,9 @@ def _scenario(corps: str, *, segment_ms: int = 60000, remote: bool = False,
                    ("majTitre", "positionnerAlerte", "rendreAlerte", "noteNoSpeech",
                     "resetNoSpeech"))
     code += _js(_fonction(src, "resetNiveau"))  # CR-7 : appelée par « Arrêter » et « Recommencer », extraits ci-dessous
+    # Re-revue RR-5 / RR-4 (2026-12-02) : lues par majTitre et rendreAlerte. Non extraites, elles seraient ici des
+    # doublures TRUTHY (harnais permissif), pas une ReferenceError.
+    code += "".join(_js(_fonction(src, f)) for f in ("niveauAlerte", "minutesDe"))
     stop = _corps_du_gestionnaire(src, "stopBtn.addEventListener('click'")
     perdu = "(function () %s)();" % _bloc(src, src.index("tabLost: function"))
     depart = src.index("then(function (flux)")
