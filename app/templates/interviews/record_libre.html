@@ -970,6 +970,10 @@
   // serveur, sans l'attendre (≈ 2 min au plus tôt). `niveauMinutes` : minutes de plat.
   var niveauPlat = false;
   var niveauMinutes = 0;
+  // Re-revue F3 (M1, 2026-12-02) : le flux ENREGISTRÉ est-il le mélange micro + onglet ? Posé UNE fois par
+  // « Démarrer » (même décision qu'`acquire`), repassé vrai par un partage réussi en cours d'enregistrement
+  // (les enregistreurs lisent alors le mélange), remis à faux par `resetNiveau`. Lu par `niveauAlerte()`.
+  var melangeEnregistre = false;
   // Échec OUVERT au chargement (contrat, P-i) : rec_niveau.js absent (JS périmé en
   // cache) -> l'écran se charge et enregistre, simplement sans alerte de niveau.
   var veilleurNiveau = window.recNiveau ? window.recNiveau.creer() : null;
@@ -978,14 +982,19 @@
     if (veilleurNiveau) veilleurNiveau.reset();
     niveauPlat = false;
     niveauMinutes = 0;
+    melangeEnregistre = false;
   }
   // LE terme de l'alerte de niveau, lu aux trois sites : clé de `rendreAlerte`, préfixe
   // de `majTitre`, ligne de durée (re-revue RR-5, 2026-12-02). Le niveau plat cède
-  // devant la cause précise (`sourceAvert`) et se tait onglet partagé (décision de
-  // l'utilisateur du 2026-12-02 : la mesure porte sur le micro seul, la voix distante
-  // passe par l'onglet ; le verdict serveur reste).
+  // devant la cause précise (`sourceAvert`) et se tait quand l'onglet est RÉELLEMENT dans
+  // le mélange enregistré (décision de l'utilisateur du 2026-12-02 : la mesure porte sur le
+  // micro seul, la voix distante passe par l'onglet ; le verdict serveur reste) : le flux
+  // enregistré est le mélange (`melangeEnregistre`) ET sa piste d'onglet vit (`tabActive()`,
+  // relu à chaque rendu : piste coupée ou terminée, l'alerte se réarme, RR-3). Un onglet
+  // encore partagé mais absent du flux (case décochée, dérogation « micro seul ») ne tait
+  // rien (re-revue F3, M1).
   function niveauAlerte() {
-    return niveauPlat && !sourceAvert && !i2dAudioSource.tabActive();
+    return niveauPlat && !sourceAvert && !(melangeEnregistre && i2dAudioSource.tabActive());
   }
   // Un SEUL préfixe à la fois, calculé depuis l'état : le partage perdu prime et
   // la parole qui revient ne l'efface pas tant que le partage n'est pas refait. Le
@@ -1228,6 +1237,9 @@
     btn.textContent = 'Partage en cours…';
     return i2dAudioSource.shareTab().then(function (flux) {
       swapSource(flux);
+      // Re-revue F3 (M1) : les enregistreurs lisent désormais le mélange (ou le lisaient déjà). Posé AVANT
+      // le rendu ci-dessous : `remoteModeEl.checked` et `remoteBypass` ne sont réécrits qu'après lui.
+      melangeEnregistre = true;
       // Story 3.3 (AC3.3.3, A-4) : le partage perdu est réparé, mais l'alerte
       // « aucune parole » RESTE jusqu'à ce qu'un segment porte de la parole —
       // l'onglet repartagé peut lui aussi être muet (case audio non cochée).
@@ -2968,8 +2980,18 @@
     prechaufferTranscription();
     // Mode à distance : rend le MÉLANGE micro + onglet ; sinon le micro brut,
     // exactement comme avant (le présentiel ne paie rien pour cette nouveauté).
-    i2dAudioSource.acquire(remoteModeEl.checked && !remoteBypass).then(function (s) {
+    // Re-revue F3 (M1) : la case et la dérogation sont lues ICI, au clic, UNE seule fois : le même
+    // argument décide ce qu'`acquire` rend et ce que `melangeEnregistre` retient (la case n'est
+    // verrouillée qu'à la résolution d'`acquire`, plus bas).
+    var melangeVoulu = remoteModeEl.checked && !remoteBypass;
+    i2dAudioSource.acquire(melangeVoulu).then(function (s) {
       stream = s;
+      // Re-revue F3 (M1) : MÊME décision qu'`acquire(remote)` de rec_audio_source.js (`if (!remote ||
+      // !tabActive()) return mic`) : le flux enregistré est le mélange seulement si le mélange était
+      // voulu (case cochée, sans dérogation, lues au clic) ET l'onglet vivant (`tabActive()`, évalué
+      // par `acquire` dans sa propre microtâche juste avant de résoudre, au même tour que ce `.then`).
+      // La dérogation reste cliquable en cours d'enregistrement : ni elle ni la case ne sont relues.
+      melangeEnregistre = melangeVoulu && i2dAudioSource.tabActive();
       recordingActive = true;
       // Story 3.3 (AC3.3.1, revue) : la proposition de reprise disparaît seulement quand
       // l'enregistrement a VRAIMENT démarré (micro refusé, confirmation refusée : elle reste).

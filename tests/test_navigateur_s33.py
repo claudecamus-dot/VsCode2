@@ -39,6 +39,8 @@ let noSpeechActive = false, partagePerdu = false, alerteKind = null, partageErre
 // Story 2.3 : stubs NEUTRES (ici `let`/`const` : un nom manquant leverait un vrai ReferenceError, pas une doublure truthy ;
 // les fonctions ne masquent jamais une version REELLE extraite plus haut dans le script).
 let niveauPlat = false, niveauMinutes = 0, plageSilence = null;
+// Re-revue F3 (M1) : `niveauAlerte()` lit `melangeEnregistre` ; ici `let`, un nom manquant leverait un vrai ReferenceError.
+let melangeEnregistre = false;
 const veilleurNiveau = { reset: function () {} };
 if (typeof marquerSilence === 'undefined') { var marquerSilence = function () {}; }
 if (typeof memoriserDistance === 'undefined') { var memoriserDistance = function () {}; }

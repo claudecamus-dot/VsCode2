@@ -40,11 +40,21 @@ def _scenario(corps: str, *, segment_ms: int = 60000, remote: bool = False,
     partage_ko = "(function (err) %s)({ message: 'refus utilisateur' });" % _bloc(src, echec)
     from test_repartition_live import _corps_du_demarrage
     demarrage = _corps_du_demarrage(src)
+    # Re-revue F3 (M1) : `melangeVoulu` (l'argument d'`acquire`) est calcule au CLIC, hors du `.then` extrait ci-dessus.
+    # Le VRAI enonce (sans `var` : le bac le pose en global) precede le `.then` ; sans lui, `melangeVoulu` serait ici
+    # une doublure TRUTHY du harnais permissif.
+    voulu = re.search(r"var\s+melangeVoulu\s*=[^;]*;", src)
+    assert voulu, "`melangeVoulu` introuvable : le demarrage a change de forme"
+    demarrage = re.sub(r"^var\s+", "", voulu.group(0)) + "\n" + demarrage
     recommencer = _corps_du_gestionnaire(src, "resetBtn.addEventListener('click'")
     return _bac(code + r"""
 Object.assign(bac, {
   // Story 2.3 : stubs NEUTRES des etats nes de l'alerte de niveau (harnais permissif : un nom inconnu serait TRUTHY).
   niveauPlat: false, niveauMinutes: 0, plageSilence: null,
+  // Re-revue F3 (M1) : `niveauAlerte()` lit `melangeEnregistre`, le VRAI demarrage (`demarrer()`) lit `remoteBypass`.
+  // Neutres : le flux enregistre est le melange quand la case est cochee (remote), pas de derogation micro seul.
+  // Le vrai corps du demarrage recalcule `melangeEnregistre` ; sans stub, un nom inconnu serait TRUTHY.
+  melangeEnregistre: %(remote)s, remoteBypass: false,
   veilleurNiveau: { reset: function () {}, niveau: function () { return { plat: false, change: false, minutes: 0 }; } },
   marquerSilence: function () {}, memoriserDistance: function () {},
   noSpeechStreak: 0, NOSPEECH_ALERT_AFTER: 2, titreOrigine: null, noSpeechActive: false,
