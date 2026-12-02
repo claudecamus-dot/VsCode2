@@ -36,7 +36,8 @@ def _src() -> str:
 def _reelles() -> str:
     """Fonctions RÉELLES injectées APRÈS les stubs du harnais (la dernière déclaration l'emporte)."""
     src = _src()
-    noms = ["appendTranscript", "replaceLostMarker", "markLostSegmentAbandoned"]
+    # CR-1/CR-2 : les helpers de `marquerSilence` et `markLostSegmentAbandoned`, extraits avec eux.
+    noms = ["appendTranscript", "replaceLostMarker", "markLostSegmentAbandoned", "substituerMarqueur", "minutesDe"]
     if re.search(r"function\s+marquerSilence\s*\(", src):
         noms.append("marquerSilence")
     return "\n".join(_fonction(src, n) for n in noms)
@@ -234,12 +235,13 @@ def test_relance_bloquant_no_speech_sans_marqueur_orphelin() -> None:
 
 def _arret() -> str:
     """`arreter()` exécute le corps du VRAI gestionnaire d'« Arrêter », extrait du template. Seules ses doublures
-    inertes (minuteurs, enregistreurs, flux, boutons, `release`), absentes du harnais s33, sont fournies ici."""
+    inertes (minuteurs, enregistreurs, flux, boutons, `release`), absentes du harnais s33, sont fournies ici ;
+    `resetNiveau` (CR-7), qu'il appelle, est extraite du template avec lui."""
     try:
         from test_repartition_live import _corps_du_gestionnaire
     except ImportError:  # pragma: no cover
         from tests.test_repartition_live import _corps_du_gestionnaire
-    return r"""
+    return _fonction(_src(), "resetNiveau") + r"""
   var rotationTimer = 0, backupRotationTimer = 0, jobSubmitTimer = 0, jobRetryTimer = 0, timerId = 0;
   var segmentRecorder = null, backupRecorder = null, stream = { getTracks: function () { return []; } };
   var stopBtn = { hidden: false }, startBtn = { hidden: true }, resetBtn = { hidden: true };

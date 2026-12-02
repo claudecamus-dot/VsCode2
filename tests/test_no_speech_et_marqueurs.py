@@ -452,7 +452,9 @@ def test_un_segment_refuse_en_422_garde_son_audio_et_son_bouton_de_relance(
     # 1. la branche 422 conserve l'audio (et ne fabrique plus un marqueur figé) ;
     # record-libre: 5e argument `segId` (dédup serveur, 2026-10-19) ; même contrat `!muet`.
     # record-libre (2026-10-28) : + `attente`=false et `cause` (libellé FIXE, jamais `detail`).
-    attendu = ("keepLostSegment(blob, detail, lostId, !muet, segId, false, ctx.cause)" if path_suffix == "record-libre"
+    # record-libre (CR-3, 2026-12-02) : le muet part dans `marquerSilence` juste avant (`if (muet)`), donc
+    # `!muet` valait toujours vrai dans ce `else` : `true` littéral, même contrat.
+    attendu = ("keepLostSegment(blob, detail, lostId, true, segId, false, ctx.cause)" if path_suffix == "record-libre"
                else "keepLostSegment(blob, detail, lostId, !muet)")
     assert attendu in html
     assert "appendTranscript('⚠ [segment perdu : '" not in html
