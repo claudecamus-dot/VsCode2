@@ -243,6 +243,21 @@ def test_strip_preserve_ce_qui_n_est_pas_un_marqueur(text: str) -> None:
     assert strip_segment_markers(text) == text
 
 
+def test_strip_marqueur_en_milieu_de_ligne_garde_les_deux_espaces() -> None:
+    """CR-11 (revue du 2026-12-02 : motif GARDÉ tel quel) : comportement mesuré, figé. En milieu de ligne, le
+    marqueur est retiré et les espaces qui l'entourent restent : DEUX espaces, rien n'est recollé."""
+    # P1: motif qui absorbe l'espace qui précède le glyphe (« Il a dit puis part. », une seule espace)
+    assert strip_segment_markers("Il a dit " + GLYPHE_SILENCE + " [x] puis part.") == "Il a dit  puis part."
+
+
+def test_strip_deux_espaces_apres_le_glyphe_n_est_pas_un_marqueur() -> None:
+    """CR-11 : la grammaire veut UNE espace entre le glyphe et `[` ; avec deux espaces, le texte revient
+    STRICTEMENT inchangé (aucune tolérance `[ \\t\\u00a0]*`, jamais `\\s*` qui traverserait un paragraphe)."""
+    # P1: tolérance `[ \t\u00a0]*` entre le glyphe et `[` (le texte à deux espaces serait nettoyé)
+    texte = "Oui. " + GLYPHE_SILENCE + "  [2 min sans parole détectée] Non."
+    assert strip_segment_markers(texte) == texte
+
+
 def test_extract_turns_najoute_jamais_les_marqueurs_de_silence_au_prompt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

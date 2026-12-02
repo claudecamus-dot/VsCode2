@@ -175,6 +175,31 @@ def test_recommencer_remet_la_plage_a_zero() -> None:
     assert r["un"].count("‖ [") == 1 and "‖ [1 min sans parole détectée]" in r["un"], r["un"]
 
 
+def test_arreter_puis_demarrer_ouvre_une_plage_neuve() -> None:
+    """Revue du 2026-12-02, constat E : « Démarrer » ouvre une génération neuve et vide la transcription SANS
+    remettre `plageSilence` à null ; c'est le seul chemin où la garde de génération de `marquerSilence` protège
+    seule. Deux segments muets -> `‖ [2 min …]` ; Arrêter ; Démarrer (sans « Recommencer ») ; un segment muet ->
+    exactement UN marqueur, `‖ [1 min sans parole détectée]` : la plage de la séance jetée n'est ni cherchée ni
+    prolongée, et la première minute muette de la nouvelle séance est bien marquée."""
+    # P1: garde de génération retirée (`} else if (plageSilence) {`) : le marqueur de la séance jetée est introuvable,
+    # la plage est close sans rien poser et la 1re minute muette de la nouvelle séance n'est pas marquée
+    r = _ecran("""
+  await demarrer();
+  await segmentMuet(); await segmentMuet();
+  out.deux = el('rec-transcript').value;
+  await arreter();
+  await demarrer();
+  out.vide = el('rec-transcript').value;
+  await segmentMuet();
+  out.un = el('rec-transcript').value;
+""")
+    assert r["erreur"] is None, r["erreur"]
+    assert "‖ [2 min sans parole détectée]" in r["deux"], "précondition : la plage de 2 min est posée : %r" % r["deux"]
+    assert r["vide"] == "", "précondition : « Démarrer » vide la transcription"
+    assert r["un"] == "‖ [1 min sans parole détectée]", \
+        "Arrêter -> Démarrer -> un segment muet doit poser UN marqueur « 1 min » : %r" % r["un"]
+
+
 def test_module_niveau_absent_l_ecran_charge_sans_erreur() -> None:
     """P-i (échec ouvert) : `recNiveau` absent (JS périmé en cache) -> le script inline se charge SANS erreur et
     le démarrage appelle quand même `acquire`. Vert sur la base (l'écran n'y lit pas `recNiveau`) : la preuve
