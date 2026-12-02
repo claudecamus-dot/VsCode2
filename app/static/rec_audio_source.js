@@ -227,7 +227,38 @@
      Contexte audio DISTINCT de `ctx` (jamais ensureCtx/reprendre/signaler : un contexte suspendu
      n'a pas à déclencher « l'enregistrement peut être silencieux », faux en micro seul), analyseur
      relié à RIEN (ni dest, ni enregistreur, ni destination). Aucun tick tant que le contexte n'est pas
-     `running` (suspendu = zéros = faux « plat » : échec ouvert). Sans crochet `niveau` : rien n'est créé. */
+     `running` (suspendu = zéros = faux « plat » : échec ouvert). Sans crochet `niveau` : rien n'est créé.
+     Horloge (revue § B, ADR 0002) : un worker dédié poste un message par période, chacun déclenche la
+     même lecture ; onglet caché, un setInterval de page tombe à 1/s. Repli sur setInterval si `Worker`
+     manque, si son constructeur lève ou sur son `error` (404, refus CSP) : jamais deux horloges. */
+  var URL_HORLOGE = '/static/rec_horloge_mesure.js';
+  var workerMesure = null;
+  function periodeMesure() {
+    var n = window.recNiveau && window.recNiveau.TICK_MS;   // rec_niveau.js se charge après ce fichier
+    return (typeof n === 'number' && n > 0 && isFinite(n)) ? n : 250;
+  }
+  function demarrerHorloge(lecture, periode) {
+    function repli() {
+      if (!timerMesure) timerMesure = setInterval(lecture, periode);
+    }
+    if (typeof Worker !== 'function') { repli(); return; }
+    var w = null;
+    try {
+      w = new Worker(URL_HORLOGE);
+      w.onmessage = function () { if (workerMesure === w) lecture(); };
+      w.onerror = function () {
+        if (workerMesure !== w) return;     // worker d'une mesure arrêtée ou déjà remplacé : ignoré
+        workerMesure = null;
+        try { w.terminate(); } catch (e) {}
+        repli();
+      };
+      w.postMessage(periode);
+      workerMesure = w;
+    } catch (e) {
+      if (w) { try { w.terminate(); } catch (e2) {} }
+      repli();
+    }
+  }
   function demarrerMesure() {
     var C = window.AudioContext || window.webkitAudioContext;
     if (!onNiveau || ctxMesure || !micStream || !C) return;
@@ -237,17 +268,20 @@
       an.fftSize = 2048;
       c.createMediaStreamSource(micStream).connect(an);
       var buf = new Float32Array(an.fftSize);
-      timerMesure = setInterval(function () {
+      var lecture = function () {
         if (c.state !== 'running') return;
         an.getFloatTimeDomainData(buf);
         var somme = 0;
         for (var i = 0; i < buf.length; i++) somme += buf[i] * buf[i];
         var moy = somme / buf.length;
         try { onNiveau(moy > 0 ? 10 * Math.log10(moy) : -Infinity, performance.now()); } catch (e) { /* rappel défaillant */ }
-      }, 250);
+      };
+      demarrerHorloge(lecture, periodeMesure());
     } catch (e) { arreterMesure(); }
   }
   function arreterMesure() {
+    if (workerMesure) { try { workerMesure.terminate(); } catch (e) {} }
+    workerMesure = null;
     if (timerMesure) { try { clearInterval(timerMesure); } catch (e) {} }
     timerMesure = null;
     if (ctxMesure) { try { ctxMesure.close(); } catch (e) {} }

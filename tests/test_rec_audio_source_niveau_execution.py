@@ -5,11 +5,20 @@ AVANT `acquire`. `acquire(remote)` reste un BOOLÉEN POSITIONNEL (un objet serai
 distant). Sans crochet : 0 `AudioContext` créé par la mesure, 0 `createAnalyser`, flux rendu en micro
 seul === flux micro brut. Avec crochet : UN contexte de mesure DISTINCT de celui du mélange, créé après
 `acquireMic()`, `createMediaStreamSource(micStream)` -> `createAnalyser()` (`fftSize` 2048), JAMAIS relié
-à `dest`, à un enregistreur ni à `ctx.destination` ; un `setInterval(250)` émet `10*log10(mean(x²))`
+à `dest`, à un enregistreur ni à `ctx.destination` ; chaque tick émet `10*log10(mean(x²))`
 (`-Infinity` si nulle) SEULEMENT quand `state === 'running'` (suspendu = zéros = faux « plat » : aucun
-tick, échec OUVERT, aucun signal `resume`) ; `release()` ferme (try/catch) et efface l'intervalle.
+tick, échec OUVERT, aucun signal `resume`) ; `release()` ferme (try/catch) et arrête l'horloge.
+
+Horloge (contrat § 9 point B, revue § B) : un worker dédié `/static/rec_horloge_mesure.js` poste un message
+par période (`recNiveau.TICK_MS`, sinon 250) ; repli sur `setInterval(lecture, période)` si `Worker` est
+absent, si son constructeur lève ou sur son événement `error` ; jamais deux horloges à la fois. Les huit
+premiers tests tournent SANS `Worker` dans le bac : ils exercent le REPLI, avec les mêmes assertions
+qu'avant le worker. Les suivants ajoutent un faux `Worker` (`_audio(..., worker=True)`).
 
 Le faux `AudioContext` compte tout : contextes, analyseurs, branchements (`connect`), `resume`, `close`.
+Le faux `Worker` compte les constructions, garde les messages reçus de la page (`recus`), l'état
+`termine`, et livre à la demande un message (`tic()`, même après `terminate()` : message déjà en file)
+ou une erreur (`erreur()`).
 """
 from __future__ import annotations
 
@@ -61,15 +70,31 @@ const navigator = { mediaDevices: {
   getDisplayMedia: function () { return Promise.resolve(onglet); } } };
 function setInterval(fn, ms) { intervalles.push({ fn: fn, ms: ms, efface: false }); return intervalles.length; }
 function clearInterval(id) { if (intervalles[id - 1]) intervalles[id - 1].efface = true; }
+const workers = [];
+let workerMode = 'ok';                                            // 'ok' : le worker marche ; 'leve' : son constructeur lève
+function Worker(url) {
+  workers.push(this); this.url = url; this.recus = []; this.termine = false; this.onmessage = null; this.onerror = null;
+  if (workerMode === 'leve') { this.leve = true; throw new Error('Worker refusé'); }
+}
+Worker.prototype = {
+  postMessage: function (d) { this.recus.push(d); },
+  terminate: function () { this.termine = true; },
+  tic: function () { if (this.onmessage) this.onmessage({ data: 0 }); },             // livré même après terminate()
+  erreur: function () { if (this.onerror) this.onerror({ message: '404 ou refus CSP' }); }
+};
 const win = { AudioContext: AudioContext };
 const sandbox = { window: win, document: { addEventListener: function () {} }, navigator: navigator,
   setInterval: setInterval, clearInterval: clearInterval, setTimeout: function () { return 1; }, clearTimeout: function () {},
   console: console, Promise: Promise, MediaStream: MediaStream, performance: { now: function () { return horloge; } } };
+if (%(worker)s) sandbox.Worker = Worker;
 vm.runInNewContext(fs.readFileSync(%(chemin)s, 'utf-8'), sandbox);
 const src = win.i2dAudioSource;
-function battre(n) {                                              // n tours de l'intervalle de mesure (250 ms)
-  for (let i = 0; i < n; i++) { horloge += 250; intervalles.filter(function (x) { return x.ms === 250 && !x.efface; }).forEach(function (x) { x.fn(); }); }
+function battre(n, ms) {                                          // n tours de l'intervalle de mesure (250 ms par défaut)
+  ms = ms || 250;
+  for (let i = 0; i < n; i++) { horloge += ms; intervalles.filter(function (x) { return x.ms === ms && !x.efface; }).forEach(function (x) { x.fn(); }); }
 }
+function tics(w, n) { for (let i = 0; i < n; i++) { horloge += 250; w.tic(); } }   // n messages du worker w
+const vivants = (ms) => intervalles.filter(function (x) { return x.ms === (ms || 250) && !x.efface; }).length;
 const nAnalyseurs = () => ctxs.reduce(function (s, c) { return s + c.noeuds.filter(function (n) { return n.type === 'analyser'; }).length; }, 0);
 const enreg = (liste) => (db, t) => liste.push({ db: db === -Infinity ? '-Infinity' : db, fini: Number.isFinite(db), t: t });
 (async () => {
@@ -80,11 +105,12 @@ const enreg = (liste) => (db, t) => liste.push({ db: db === -Infinity ? '-Infini
 """
 
 
-def _audio(corps: str) -> dict:
+def _audio(corps: str, worker: bool = False) -> dict:
     if shutil.which("node") is None:
         pytest.fail("node est requis : la mesure de niveau est du JS qui doit être EXÉCUTÉ.")
-    res = subprocess.run(["node", "-e", _AUDIO % {"chemin": json.dumps(str(REC_AUDIO)), "corps": corps}],
-                         capture_output=True, text=True, encoding="utf-8", timeout=60)
+    script = _AUDIO % {"chemin": json.dumps(str(REC_AUDIO)), "corps": corps,
+                       "worker": "true" if worker else "false"}
+    res = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert res.returncode == 0, res.stderr[:3000]
     return json.loads(res.stdout.strip().splitlines()[-1])
 
@@ -261,3 +287,214 @@ src.release();                                                                  
     assert r["leve"] is None, "release() doit protéger la fermeture du contexte de mesure par un try/catch"
     assert r["closes"] == 1, "release() doit fermer le contexte de mesure"
     assert r["efface"] is True and r["ticks_apres_release"] == 0
+
+
+# --- Horloge worker (contrat § 9 point B) : bac AVEC un faux `Worker` ------------------------------------------
+# Le vrai `close()` d'un AudioContext est asynchrone : l'état reste `running` jusqu'au règlement de la promesse.
+# Les tests de message tardif le reproduisent, sinon la garde `running` masquerait l'absence de garde d'identité.
+_CLOSE_ASYNCHRONE = """
+mesure.close = function () { mesure.closes++; return Promise.resolve(); };
+"""
+# Repère le worker de l'horloge (le premier construit) ; sans lui, le test s'arrête sur une assertion lisible.
+_WORKER = """
+const w = workers[0];
+out.worker = !!(w && !w.leve);
+if (!out.worker) { console.log(JSON.stringify(out)); return; }
+"""
+_SANS_WORKER = "aucun Worker construit : l'horloge de la mesure est restée celle de la page"
+
+
+def test_horloge_worker_un_tick_par_message_et_aucun_setinterval() -> None:
+    """Avec `Worker` : UN worker `/static/rec_horloge_mesure.js` reçoit la période (250 sans `recNiveau`) ;
+    chaque message déclenche la MÊME lecture (dBFS, `performance.now()`) ; aucune horloge de page ne tourne,
+    donc des tours d'intervalle n'ajoutent aucun tick."""
+    # P1: chemin worker retiré (toujours le repli) ; repli démarré alors que le worker marche (double horloge)
+    r = _audio("""
+const recus = [];
+src.on({ niveau: enreg(recus) });
+await src.acquire(false);
+out.workers = workers.map(function (w) { return { url: w.url, recus: w.recus.slice(), termine: w.termine }; });
+out.intervalles = vivants();
+if (workers[0]) tics(workers[0], 3);
+out.ticks = recus.slice();
+battre(4);
+out.apres_battre = recus.length;
+""", worker=True)
+    assert r["workers"] == [{"url": "/static/rec_horloge_mesure.js", "recus": [250], "termine": False}], r["workers"]
+    assert r["intervalles"] == 0, "aucune horloge de page ne doit tourner quand le worker marche"
+    assert [x["t"] for x in r["ticks"]] == [5250, 5500, 5750], "un tick par message, tMs = performance.now()"
+    assert all(x["fini"] and abs(x["db"] + 40) < 0.01 for x in r["ticks"]), r["ticks"]
+    assert r["apres_battre"] == 3, "un tour d'intervalle a produit un tick : deux horloges tournent"
+
+
+def test_periode_tick_ms_de_rec_niveau_sinon_250_sur_les_deux_horloges() -> None:
+    """Période = `recNiveau.TICK_MS` quand le module est chargé (lu au démarrage de la mesure : rec_niveau.js se
+    charge APRÈS rec_audio_source.js, base.html:33 et :56), sinon 250 ; la même période sert au repli."""
+    # P1: période figée à 250 (TICK_MS de recNiveau ignoré)
+    r = _audio("""
+const recus = [];
+src.on({ niveau: enreg(recus) });
+await src.acquire(false);
+out.sans_module = workers[0] ? workers[0].recus.slice() : null;
+src.release();
+win.recNiveau = { TICK_MS: 100 };
+await src.acquire(false);
+out.avec_module = workers[1] ? workers[1].recus.slice() : null;
+src.release();
+workerMode = 'leve';
+await src.acquire(false);
+out.repli_100 = vivants(100); out.repli_250 = vivants(250);
+""", worker=True)
+    assert r == {"sans_module": [250], "avec_module": [100], "repli_100": 1, "repli_250": 0}
+
+
+def test_constructeur_qui_leve_repli_unique_sur_setinterval() -> None:
+    """Constructeur `Worker` qui lève : échec OUVERT, repli sur UN `setInterval(lecture, période)` ; les ticks
+    viennent de cet intervalle ; `release()` l'efface."""
+    # P1: aucun repli quand le constructeur lève
+    r = _audio("""
+const recus = [];
+workerMode = 'leve';
+src.on({ niveau: enreg(recus) });
+await src.acquire(false);
+out.essais = workers.length;
+out.intervalles = vivants();
+battre(3);
+out.ticks = recus.map(function (x) { return x.t; });
+src.release();
+out.apres_release = vivants();
+""", worker=True)
+    assert r["essais"] == 1
+    assert r["intervalles"] == 1, "un constructeur qui lève doit laisser place au setInterval de repli"
+    assert r["ticks"] == [5250, 5500, 5750]
+    assert r["apres_release"] == 0
+
+
+def test_erreur_du_worker_apres_des_ticks_repli_une_seule_fois_sans_double_tick() -> None:
+    """Événement `error` (asynchrone : 404, refus CSP, exception du worker) après 3 ticks : le worker est TERMINÉ,
+    le repli démarre UNE fois (une 2e erreur n'en ajoute pas), un message tardif du worker en erreur n'est plus
+    lu ; les ticks continuent par le seul intervalle."""
+    # P1: aucun repli sur `error` ; message d'un worker remplacé encore lu (double tick)
+    r = _audio("""
+const recus = [];
+src.on({ niveau: enreg(recus) });
+await src.acquire(false);
+""" + _WORKER + """
+tics(w, 3);
+w.erreur();
+out.termine = w.termine;
+out.intervalles = vivants();
+w.erreur();
+out.intervalles_apres_2e_erreur = vivants();
+tics(w, 2);
+out.ticks_apres_message_tardif = recus.length;
+battre(4);
+out.t = recus.map(function (x) { return x.t; });
+""", worker=True)
+    assert r["worker"] is True, _SANS_WORKER
+    assert r["termine"] is True, "le worker en erreur doit être terminé"
+    assert r["intervalles"] == 1, "l'événement `error` doit démarrer le setInterval de repli"
+    assert r["intervalles_apres_2e_erreur"] == 1, "une 2e erreur ne doit pas démarrer un 2e repli"
+    assert r["ticks_apres_message_tardif"] == 3, "un message du worker en erreur ne doit plus être lu"
+    assert r["t"] == [5250, 5500, 5750, 6500, 6750, 7000, 7250]
+
+
+def test_message_et_erreur_tardifs_apres_arret_ignores() -> None:
+    """Après `release()` le worker est TERMINÉ ; un message déjà en file, livré après coup, n'appelle pas le
+    crochet alors que le contexte n'est pas encore `closed` ; une erreur tardive ne démarre aucun repli."""
+    # P1: pas de terminate() dans arreterMesure ; message tardif après l'arrêt transmis au crochet
+    r = _audio("""
+const recus = [];
+src.on({ niveau: enreg(recus) });
+await src.acquire(false);
+""" + _MESURE + _CLOSE_ASYNCHRONE + _WORKER + """
+tics(w, 1);
+src.release();
+out.termine = w.termine;
+out.closes = mesure.closes;
+out.etat = mesure.state;
+tics(w, 2);
+w.erreur();
+out.ticks = recus.length;
+out.intervalles = vivants();
+battre(3);
+out.ticks_final = recus.length;
+""", worker=True)
+    assert r["mesure"] is True, "aucun contexte de mesure créé : le crochet `niveau` est ignoré"
+    assert r["worker"] is True, _SANS_WORKER
+    assert r["termine"] is True, "release() doit terminer le worker de l'horloge"
+    assert r["closes"] == 1 and r["etat"] == "running"
+    assert r["ticks"] == 1, "un message tardif du worker arrêté ne doit pas appeler le crochet"
+    assert r["intervalles"] == 0, "une erreur tardive ne doit démarrer aucun repli après l'arrêt"
+    assert r["ticks_final"] == 1
+
+
+def test_arret_puis_nouvel_enregistrement_une_seule_horloge_vivante() -> None:
+    """Arrêter puis Démarrer : exactement UNE horloge vivante (le nouveau worker) ; un message tardif de
+    l'ancien worker ne produit aucun tick, même son contexte encore `running`."""
+    # P1: message tardif de l'ancien worker lu ; repli démarré en plus du worker
+    r = _audio("""
+const recus = [];
+src.on({ niveau: enreg(recus) });
+await src.acquire(false);
+""" + _MESURE + _CLOSE_ASYNCHRONE + _WORKER + """
+src.release();
+await src.acquire(false);
+const w2 = workers[1];
+out.workers = workers.length;
+out.termines = workers.map(function (x) { return x.termine; });
+out.intervalles = vivants();
+tics(w, 2);
+out.ticks_ancien = recus.length;
+if (w2) tics(w2, 2);
+out.ticks = recus.length;
+""", worker=True)
+    assert r["mesure"] is True, "aucun contexte de mesure créé : le crochet `niveau` est ignoré"
+    assert r["worker"] is True, _SANS_WORKER
+    assert r["workers"] == 2
+    assert r["termines"] == [True, False]
+    assert r["intervalles"] == 0
+    assert r["ticks_ancien"] == 0, "un message tardif de l'ancien worker ne doit produire aucun tick"
+    assert r["ticks"] == 2
+
+
+def test_contexte_suspendu_aucun_tick_sur_le_chemin_worker() -> None:
+    """Chemin worker, contexte de mesure SUSPENDU : un message ne produit AUCUN tick (même garde `running`
+    qu'avant le worker), aucun `resume()`, aucun signal `issue` ; les ticks reprennent dès `running`."""
+    # P1: garde `running` retirée de la lecture
+    r = _audio("""
+const recus = [], issues = [];
+src.on({ niveau: enreg(recus), issue: function (k) { issues.push(k); } });
+await src.acquire(false);
+""" + _MESURE + _WORKER + """
+mesure.state = 'suspended';
+amplitude = 0; tics(w, 4);
+out.ticks_suspendu = recus.length;
+out.resumes = mesure.resumes;
+out.issues = issues.slice();
+mesure.state = 'running'; tics(w, 2);
+out.ticks_apres = recus.length;
+""", worker=True)
+    assert r["mesure"] is True, "aucun contexte de mesure créé : le crochet `niveau` est ignoré"
+    assert r["worker"] is True, _SANS_WORKER
+    assert r["ticks_suspendu"] == 0, "un contexte suspendu ne doit émettre AUCUN tick (échec ouvert)"
+    assert r["resumes"] == 0
+    assert r["issues"] == []
+    assert r["ticks_apres"] == 2
+
+
+def test_sans_crochet_niveau_aucun_worker_ni_intervalle_comme_record_html() -> None:
+    """`record.html` n'enregistre que `levels` et `tabLost` (record.html:705-719) : aucun Worker construit, aucun
+    intervalle de mesure, aucun contexte de mesure, en micro seul comme en mode distant."""
+    # P1: worker de l'horloge créé sans crochet `niveau`
+    r = _audio("""
+src.on({ levels: function () {}, tabLost: function () {} });
+await src.acquire(false);
+out.local = { workers: workers.length, intervalles: vivants(), contextes: ctxs.length };
+await src.shareTab();
+await src.acquire(true);
+out.distant = { workers: workers.length, intervalles: vivants(),
+                mesures: ctxs.filter(function (c) { return !c.aDest; }).length };
+""", worker=True)
+    assert r == {"local": {"workers": 0, "intervalles": 0, "contextes": 0},
+                 "distant": {"workers": 0, "intervalles": 0, "mesures": 0}}

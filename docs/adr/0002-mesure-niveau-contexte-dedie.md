@@ -2,9 +2,11 @@
 
 - Date : 2026-12-02
 - Statut : accepté (arbitrages de l'utilisateur du 2026-12-01, salle atelier-dev
-  de la Story 2.3 : règle R5)
+  de la Story 2.3 : règle R5 ; arbitrages du 2026-12-02, revue de la Story 2.3,
+  § B et § G : horloge Worker, contexte suspendu)
 - Périmètre : `app/static/rec_niveau.js` (décision), `app/static/rec_audio_source.js`
-  (mesure), `app/templates/base.html` (chargement). Revient sur l'en-tête de
+  (mesure), `app/static/rec_horloge_mesure.js` (horloge de la mesure),
+  `app/templates/base.html` (chargement). Revient sur l'en-tête de
   `rec_audio_source.js` (« en micro seul on rend le flux BRUT, sans AudioContext »).
 
 ## Contexte
@@ -41,8 +43,9 @@ mesurer un niveau exige un AnalyserNode, donc un contexte.
    Les constantes sont exportées et épinglées par un test.
 2. **Une mesure sur un contexte DÉDIÉ** (`ctxMesure`). Un AnalyserNode (fftSize 2048)
    est alimenté par `createMediaStreamSource(micStream)` et relié à rien : ni au
-   mélange, ni à un enregistreur, ni à une destination. Toutes les 250 ms, un tick
-   appelle le crochet `niveau(dbfs, performance.now())`. Le contexte n'existe que si
+   mélange, ni à un enregistreur, ni à une destination. À chaque tick de l'horloge
+   (point 5), toutes les `TICK_MS` (250 ms), la mesure lit l'analyseur et appelle le
+   crochet `niveau(dbfs, performance.now())`. Le contexte n'existe que si
    l'écran a enregistré ce crochet par `on({ niveau })`. Il démarre dans
    `acquire(remote)` dès que le micro est obtenu, dans les DEUX modes, et s'arrête
    dans `release()`.
@@ -50,10 +53,41 @@ mesurer un niveau exige un AnalyserNode, donc un contexte.
    aucun tick : suspendu par le navigateur, il rendrait des zéros, donc un faux
    « plat ». Une exception à la création arrête la mesure. Un crochet qui lève est
    avalé. Un trou de mesure vide la fenêtre. Dans tous ces cas, il n'y a pas
-   d'alerte de niveau, et l'alerte serveur de la story 2.1 reste.
+   d'alerte de niveau, et l'alerte serveur de la story 2.1 reste. Décision AD (b) :
+   un contexte de mesure suspendu ne produit aucun tick, l'alerte de niveau se tait
+   sans signal, seul le verdict serveur reste (décision de l'utilisateur du 2026-12-02).
 4. **Un chargement classique, sans `defer`.** `base.html` charge `rec_niveau.js`
    après `rec_retry.js`, parce que le script inline de l'écran lit `window.recNiveau`
    à son exécution.
+5. **L'horloge de la mesure est un worker dédié** (`rec_horloge_mesure.js`). Onglet
+   caché, Chromium cale les minuteries de la page sur la seconde : le `setInterval`
+   de page qui cadençait la mesure tombait à 1 tick/s, et l'alerte R5 venait vers
+   6 min au lieu de 90 s. C'est pourtant le cas d'usage principal du distanciel :
+   l'utilisateur est sur l'onglet de la visio, l'onglet de l'app est caché. Le
+   `setInterval` d'un worker dédié garde sa cadence. Mesure du 2026-12-02 (Edge
+   headless, micro simulé, onglets vérifiés `hidden`, run de 9 min,
+   `C:/tmp/s23_lot/mesure_b/mesure_540.log`) :
+
+   | Horloge, onglet caché | ticks/min | trou max | alerte R5 (360 ticks) |
+   | --- | --- | --- | --- |
+   | `setInterval` de page (l'app avant ce point 5) | 59-60 | 1023 ms | 358,4 s |
+   | `setInterval` de page, page avec sortie audio | 59-60 | 1015 ms | 355,5 s |
+   | AudioWorklet | 230-240 | 590 ms | 90,4 s |
+   | Worker dédié | 239-240 | 284 ms | 89,4 s |
+
+   Le palier de 1 tick/min n'a pas été observé en 9 min (cause non établie).
+   Protocole : la page envoie au worker UN message, la période (`recNiveau.TICK_MS`
+   si le module est chargé, sinon 250 ms, lue au démarrage de la mesure) ; le worker
+   poste alors un message par période, et chaque message déclenche sur la page la
+   MÊME lecture qu'avant (garde `running`, `getFloatTimeDomainData`, dBFS, crochet).
+   La règle R5 garde sa lettre (360 ticks × 250 ms). Repli, échec ouvert, sur
+   `setInterval(lecture, période)` dans trois cas : `Worker` absent, constructeur
+   qui lève, événement `error` du worker (404, refus CSP : un échec de chargement
+   n'arrive qu'en asynchrone). Jamais deux horloges : `arreterMesure()` termine le
+   worker ET efface le repli, et un message ou une erreur d'un worker arrêté ou
+   remplacé est ignoré. Le fichier est servi par l'app sous `/static/` (public ; la
+   CSP l'admet par `script-src 'self'`) : jamais de worker `blob:`, CSP inchangée. Sans crochet
+   `niveau` (cas de `record.html`), aucun worker n'est créé.
 
 ## Pourquoi un contexte séparé, et pas celui du mélange
 
@@ -71,9 +105,26 @@ mesurer un niveau exige un AnalyserNode, donc un contexte.
 - `tests/test_rec_niveau_decision.py` : règle, hystérésis, trou de mesure, tick
   invalide, constantes.
 - `tests/test_rec_audio_source_niveau_execution.py` : analyseur jamais relié à
-  `dest`, mesure optionnelle, contexte suspendu.
+  `dest`, mesure optionnelle, contexte suspendu ; horloge worker (un tick par
+  message, aucun `setInterval` quand il marche), période `TICK_MS` sinon 250 sur
+  les deux horloges, repli unique sur constructeur qui lève et sur `error`, message
+  ou erreur tardifs après l'arrêt ignorés, une seule horloge vivante après Arrêter
+  puis Démarrer, aucun tick d'un contexte suspendu sur le chemin worker, aucun
+  worker sans crochet `niveau` (`record.html`).
+- `tests/test_horloge_mesure_execution.py` : le script du worker, exécuté dans une
+  portée de worker simulée, poste un message par période reçue ; une période
+  illisible bat à 250 ms ; le fichier est servi sans authentification, avec un type
+  JavaScript.
 - `tests/test_rec_niveau_chargement_execution.py` : module défini quand l'inline le
   lit ; un `defer` rend le test rouge.
+- `tests/test_e2e_alerte_voix_manquante.py` : vrai navigateur, onglet au premier
+  plan, micro plat : alerte de niveau au plus 110 s après le clic.
+- `tests/test_e2e_alerte_onglet_cache.py` : même montage, onglet d'enregistrement
+  caché (vérifié à chaque relevé). Mesuré le 2026-12-02 : alerte de niveau 92,2 s
+  après le clic, 360 lectures en 89,8 s onglet caché (4,01/s, écart max 359 ms).
+  Sur le code d'avant ce point 5 (horloge de page), le même test est rouge : pas
+  d'alerte à 110 s, 1,01 lecture/s onglet caché, heure R5 projetée vers 359 s
+  (projection à cette cadence, pas une mesure).
 - Rejeu hors ligne sur des séries de niveaux dérivées de sauvegardes audio réelles
   (calibrage de l'atelier-dev, aucun audio client dans le dépôt) : 0 tick en
   désaccord avec la référence R5 sur 27 372. R5 alerte 7 plages muettes sur 7 de la
@@ -91,3 +142,17 @@ mesurer un niveau exige un AnalyserNode, donc un contexte.
 - **Un seuil abaissé par configuration pour accélérer les tests.** Un test en vrai
   navigateur avec un seuil abaissé ne prouverait pas la constante : un `900`
   passerait. L'e2e attend la vraie fenêtre de 90 s.
+- **Garder le `setInterval` de page et documenter la limite.** Onglet caché,
+  l'alerte viendrait vers 6 min (358,4 s mesurées), dans le cas d'usage principal du
+  distanciel.
+- **Une fenêtre bornée en temps (90 s d'horodatages).** Elle alerte à 90 s même à
+  1 tick/s, mais s'écarte de la lettre de R5 (360 ticks × 250 ms, arbitrée le
+  2026-12-01) ; l'échantillonnage resterait clairsemé onglet caché (environ 43 ms
+  d'audio lues par seconde au lieu d'environ 170 ms, déduit, non mesuré) ; et un
+  palier de 1 tick/min viderait la fenêtre à chaque trou de plus de 5 s s'il
+  s'appliquait.
+- **Une horloge AudioWorklet.** 4 ticks/s aussi (230-240 ticks/min, trou max
+  590 ms), mais plus lourde : un module de worklet et un nœud relié à la sortie par
+  un gain nul.
+- **Un worker `blob:`.** La CSP (`script-src 'self' 'unsafe-inline'`, ni `worker-src`
+  ni `child-src`, donc `script-src` décide) le refuse ; un fichier servi par l'app passe.
