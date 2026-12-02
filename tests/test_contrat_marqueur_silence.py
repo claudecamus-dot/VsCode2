@@ -7,13 +7,12 @@ au nettoyeur » : le producteur du marqueur de plage de silence est `rec_retry.j
 Ici node EXÉCUTE le producteur réel et python EXÉCUTE le nettoyeur réel sur ce qu'il a produit :
 un glyphe, une espace ou un libellé changé d'un seul côté rend ce fichier rouge.
 
-Le glyphe est tiré d'une liste FIXE écrite dans ce test, jamais d'un fichier de police : un test
+Le glyphe est une constante FIXE écrite dans ce test, jamais tirée d'un fichier de police : un test
 qui dépend de la machine est vert en local et rouge en CI.
 """
 from __future__ import annotations
 
 import json
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -25,11 +24,10 @@ from app.services.ai_common import strip_segment_markers
 RACINE = Path(__file__).resolve().parent.parent
 REC_RETRY = RACINE / "app" / "static" / "rec_retry.js"
 
-# Liste FIGÉE (constat rejoué le 2026-12-01) : U+2016 est présent dans DejaVu Sans, Arial, Segoe UI,
-# Calibri, Tahoma et Times ; U+23F8 (⏸) est absent de ces polices et U+2205 (∅) de la plupart.
-# Écrits en ÉCHAPPEMENT : jamais de glyphe littéral dans un fichier source.
-GLYPHES_RETENUS = ("‖",)
-GLYPHES_REFUSES = ("⏸", "∅")
+# Glyphe FIGÉ (constat rejoué le 2026-12-01) : U+2016 est présent dans DejaVu Sans, Arial, Segoe UI,
+# Calibri, Tahoma et Times ; U+23F8 est absent de ces polices et U+2205 de la plupart.
+# Écrit en ÉCHAPPEMENT dans le code : aucun glyphe de silence littéral dans ce fichier (CR-10).
+GLYPHE_RETENU = "\u2016"
 MINUTES = (1, 2, 9, 10, 59, 60, 61, 125)
 
 _NODE = r"""
@@ -60,14 +58,10 @@ def plan() -> dict:
 
 def test_le_producteur_exporte_marqueur_silence_et_son_glyphe(plan: dict) -> None:
     # P1: `marqueurSilence` retiré de l'objet exporté par rec_retry.js (ou exporté sous un autre nom)
+    # P1: glyphe remplacé par U+23F8, absent de DejaVu/Arial/Segoe UI (tofu dans le PDF). Cette égalité EXACTE
+    # rendait redondant le test « dans la liste figée, pas dans celle des refusés », retiré (CR-8).
     assert plan["type"] == "function", "rec_retry.js n'exporte pas `marqueurSilence` dans window.recRetryPlan"
-    assert plan.get("glyphe") == "‖", "GLYPHE_SILENCE absent ou différent de U+2016"
-
-
-def test_le_glyphe_est_dans_la_liste_figee_et_pas_dans_celle_des_refuses(plan: dict) -> None:
-    # P1: glyphe remplacé par ⏸ (U+23F8), absent de DejaVu/Arial/Segoe UI : tofu dans le PDF
-    assert plan.get("glyphe") in GLYPHES_RETENUS, "GLYPHE_SILENCE absent ou hors de la liste figée"
-    assert plan["glyphe"] not in GLYPHES_REFUSES
+    assert plan.get("glyphe") == GLYPHE_RETENU, "GLYPHE_SILENCE absent ou différent de U+2016"
 
 
 @pytest.mark.parametrize("n", MINUTES, ids=lambda n: "n=%d" % n)
@@ -75,8 +69,9 @@ def test_marqueur_silence_grammaire_pinnee_et_retire_par_le_nettoyeur(plan: dict
     # P1: glyphe, espace ou libellé changé côté producteur SANS le motif du nettoyeur (ou l'inverse)
     assert plan["type"] == "function", "rec_retry.js n'exporte pas `marqueurSilence`"
     marqueur = plan["silence"][str(n)]
-    assert marqueur == "‖ [" + str(n) + " min sans parole détectée]"
-    assert re.fullmatch(r"‖ \[[^\]\r\n]*\]", marqueur), "grammaire : glyphe, espace, `[`, libellé sans `]`/CR/LF, `]`"
+    # Égalité EXACTE : elle implique la grammaire (glyphe, espace, `[`, libellé sans `]`/CR/LF, `]`) ; le
+    # `re.fullmatch` qui la doublait est retiré (CR-9).
+    assert marqueur == GLYPHE_RETENU + " [" + str(n) + " min sans parole détectée]"
     assert strip_segment_markers("a\n\n" + marqueur + "\n\nb") == "a\n\nb"   # paragraphes gardés
     assert strip_segment_markers(marqueur) == ""
 
@@ -85,7 +80,7 @@ def test_marqueur_silence_grammaire_pinnee_et_retire_par_le_nettoyeur(plan: dict
 def test_le_mot_silence_dans_la_parole_est_preserve(n: int) -> None:
     """Négatif (vert sur HEAD) : « silence » et `[silence]` dans la parole ne sont pas un marqueur."""
     # P1: motif réduit au libellé (« silence » entre crochets) au lieu du glyphe
-    parole = "Il y a eu un silence de %d min, puis [silence] a repris, ‖ sans crochets." % n
+    parole = "Il y a eu un silence de %d min, puis [silence] a repris, \u2016 sans crochets." % n
     assert strip_segment_markers(parole) == parole
 
 

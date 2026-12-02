@@ -173,11 +173,11 @@ def test_strip_segment_markers_marqueurs_seuls_donne_vide() -> None:
 
 
 # --- Story 2.3 (AC2.3.3) : marqueur de plage de silence « ‖ [N min sans parole détectée] » ---
-# Le glyphe est TOUJOURS écrit en échappement (jamais littéral) : U+2016, présent dans DejaVu,
+# Le glyphe est TOUJOURS écrit en échappement dans le code (jamais littéral, CR-10) : U+2016, présent dans DejaVu,
 # Arial et Segoe UI (⏸ ne l'est pas). Grammaire pinnée des deux côtés : glyphe, une espace, `[`,
 # libellé sans `]`/CR/LF, `]`. Ces textes ne contiennent AUCUN `⚠` : la garde historique
 # `"⚠" not in text` (ai_common.py:202) sortait avant le motif.
-GLYPHE_SILENCE = "‖"
+GLYPHE_SILENCE = "\u2016"
 
 
 def _marqueur_silence(libelle: str = "3 min sans parole détectée") -> str:

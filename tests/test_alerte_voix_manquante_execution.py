@@ -26,7 +26,6 @@ except ImportError:  # pragma: no cover
 RACINE = Path(__file__).resolve().parent.parent
 LIBRE = RACINE / "app" / "templates" / "interviews" / "record_libre.html"
 REC_NIVEAU = RACINE / "app" / "static" / "rec_niveau.js"
-S21 = Path(__file__).with_name("test_alerte_no_speech_s21.py")
 GELES = ("niveauPlat", "niveauMinutes", "plageSilence", "veilleurNiveau", "marquerSilence", "memoriserDistance")
 
 
@@ -122,15 +121,17 @@ out.les_deux = el('d').textContent;
     assert r["les_deux"] == "Silence depuis ~2 min (2 segments)."
 
 
-def test_identifiants_geles_presents_dans_les_stubs_du_harnais_s21() -> None:
-    """Gel (vert sur HEAD) : chaque identifiant gelé du contrat figure parmi les stubs neutres de
-    `Object.assign(bac, …)` de test_alerte_no_speech_s21 — le harnais est permissif, un stub oublié ne se verrait pas."""
+def test_identifiants_geles_stubs_poses_a_l_execution_du_harnais_s21() -> None:
+    """Gel (vert sur HEAD) : à l'EXÉCUTION du harnais s21 (permissif : un nom inconnu y serait une doublure
+    truthy), chaque identifiant gelé du contrat est une propriété propre de `bac` et les états valent leur valeur
+    neutre. Lu par `_scenario`, pas dans le source du harnais voisin (revue du 2026-12-02, CR-16)."""
     # P1: stub d'un état neuf retiré du harnais s21 (le nom redevient une doublure truthy)
-    src = S21.read_text(encoding="utf-8")
-    debut = src.index("Object.assign(bac, {")
-    bloc = src[debut: src.index("});", debut)]
-    manquants = [n for n in GELES if not re.search(r"\b%s\s*:" % n, bloc)]
-    assert manquants == [], "identifiants gelés sans stub dans le harnais s21 : %s" % manquants
+    r = _scenario("""
+out.poses = %s.filter(function (n) { return Object.prototype.hasOwnProperty.call(bac, n); });
+out.neutres = [jouer('niveauPlat') === false, jouer('niveauMinutes') === 0, jouer('plageSilence') === null];
+""" % json.dumps(list(GELES)))
+    assert r["poses"] == list(GELES), "identifiants gelés sans stub dans le harnais s21 : %s" % r["poses"]
+    assert r["neutres"] == [True, True, True], r["neutres"]
 
 
 def _crochet_niveau() -> str:

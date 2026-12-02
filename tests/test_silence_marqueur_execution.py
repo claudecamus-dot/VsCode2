@@ -82,8 +82,7 @@ def M(n: int) -> str:
 
 def test_marquerSilence_existe_et_est_extractible() -> None:
     # P1: `marquerSilence` renommée ou retirée (le producteur modèle sur markLostSegmentAbandoned n'existe plus)
-    declaree = bool(re.search(r"function\s+marquerSilence\s*\(", _src()))
-    assert declaree, "record_libre.html ne déclare pas `marquerSilence`"
+    # `_fonction` porte l'assertion (même motif) : l'assert qui la doublait est retiré (CR-17).
     _fonction(_src(), "marquerSilence")
 
 
@@ -115,7 +114,7 @@ def test_bandeau_ne_compte_pas_no_speech() -> None:
 
 def test_vrai_echec_garde_marqueur_bloquant() -> None:
     """Profil réel : plage muette, un VRAI échec (422 sans code), puis une nouvelle plage. L'échec garde son marqueur
-    bloquant « ⚠ [segment N non transcrit … relance possible] » ET son entrée bloquante ; il CLÔT la plage : le
+    bloquant « ⚠ [segment N … » ET son entrée bloquante ; il CLÔT la plage : le
     segment muet suivant ouvre un NOUVEAU marqueur (1 min)."""
     # P1: `no_speech` dans lostSegments ; l'échec bloquant ne clôt pas la plage ; échec classé muet
     r = _run("""
@@ -128,7 +127,7 @@ def test_vrai_echec_garde_marqueur_bloquant() -> None:
     texte = r["texte"]
     assert len(r["perdus"]) == 1 and r["perdus"][0]["blocking"] is True, r["perdus"]
     assert texte.count("‖ [") == 2 and M(2) in texte and M(1) in texte, texte
-    assert texte.count("⚠ [segment ") == 1 and "relance possible" in texte
+    assert texte.count("⚠ [segment ") == 1, texte   # libellé du marqueur non épinglé ici (CR-18)
     assert texte.index(M(2)) < texte.index("⚠ [segment ") < texte.index(M(1)), "ordre : 2 min, échec, 1 min"
 
 

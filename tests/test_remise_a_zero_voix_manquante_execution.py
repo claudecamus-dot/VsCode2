@@ -112,7 +112,8 @@ def test_arret_remet_le_niveau_a_zero() -> None:
     _crochet(r)
     assert r["plat"]["cache"] is False and r["plat"]["titre"] == PREFIXE + TITRE, r["plat"]
     assert "Vérifie le micro" in r["plat"]["texte"]
-    assert r["arrete"] == {"cache": True, "titre": TITRE, "texte": "", "duree": r["arrete"]["duree"]}, r["arrete"]
+    # CR-14 : durée attendue EXPLICITE (vide), et non plus la valeur comparée à elle-même.
+    assert r["arrete"] == {"cache": True, "titre": TITRE, "texte": "", "duree": ""}, r["arrete"]
     assert r["avant"]["cache"] is True and r["avant"]["titre"] == TITRE, \
         "la fenêtre n'a pas été vidée par l'arrêt : l'alerte revient avant 360 ticks neufs"
     assert r["apres"]["cache"] is False and r["apres"]["titre"] == PREFIXE + TITRE, r["apres"]
@@ -202,9 +203,10 @@ def test_arreter_puis_demarrer_ouvre_une_plage_neuve() -> None:
 
 def test_module_niveau_absent_l_ecran_charge_sans_erreur() -> None:
     """P-i (échec ouvert) : `recNiveau` absent (JS périmé en cache) -> le script inline se charge SANS erreur et
-    le démarrage appelle quand même `acquire`. Vert sur la base (l'écran n'y lit pas `recNiveau`) : la preuve
-    par mutation (lecture nue de `recNiveau`) se fait après la fusion avec la voie écran."""
-    # P1: lecture nue de `recNiveau` au chargement (ReferenceError quand le module est absent)
+    le démarrage appelle quand même `acquire`. L'écran lit le module par `window.recNiveau ? … : null`. Limite
+    mesurée à la revue du 2026-12-02 (CR-15) : dans ce harnais, une lecture NUE de `recNiveau` ne lève pas (le
+    global du bac rend `undefined` pour un nom hors liste blanche) ; ce test ne la détecte donc pas."""
+    # P1: garde retirée (`window.recNiveau.creer()` sans test) : TypeError au chargement quand le module est absent
     r = _ecran("""
   out.recNiveau_visible = typeof recNiveau;
   el('rec-start')._on.click(); await tick();
