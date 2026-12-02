@@ -585,6 +585,36 @@ out.second = recus.length;
     assert r["second"] == 2, "le nouveau worker doit regrouper à son tour"
 
 
+def test_regroupement_limite_124_125_126_ms_horloge_exacte_reference_sur_le_dernier_accepte() -> None:
+    """LA LIMITE du regroupement (re-revue F3, M2) : `t - dernierAccepte < periode / 2`, soit 125 ms pour une période de
+    250 ms. Horloge exacte (`performance.now()` posé à la main) : un message à 124 ms du dernier message ACCEPTÉ est
+    ignoré ; à 125 ms (pas MOINS que la demi-période) et à 126 ms il est lu. Un message ignoré ne déplace pas la
+    référence : accepté à T, ignoré à T + 124, le message à T + 125 est lu (125 ms après T, pas 1 ms après l'ignoré)."""
+    # P1: `<` -> `<=` (le message à 125 ms est ignoré) ; `periode / 2` -> `periode / 1.6` (125 et 126 ms ignorés) ;
+    # `periode / 2.5` (le message à 124 ms est lu) ; référence déplacée par un message ignoré (125 ms ignoré)
+    r = _audio("""
+const recus = [];
+src.on({ niveau: enreg(recus) });
+await src.acquire(false);
+""" + _WORKER + """
+horloge = 6000; w.tic();                                          // T = 6000 : premier message, accepté
+out.t0 = recus.length;
+horloge = 6000 + 124; w.tic();                                    // 124 ms après le dernier ACCEPTÉ : ignoré
+out.a124 = recus.length;
+horloge = 6000 + 125; w.tic();                                    // 125 ms : PAS moins que période / 2, lu
+out.a125 = recus.length;
+horloge = 6000 + 125 + 126; w.tic();                              // 126 ms après le dernier accepté (T + 125) : lu
+out.a126 = recus.length;
+out.t = recus.map(function (x) { return x.t; });
+""", worker=True)
+    assert r["worker"] is True, _SANS_WORKER
+    assert r["t0"] == 1, "le premier message d'une horloge neuve doit être lu"
+    assert r["a124"] == 1, "à 124 ms du dernier accepté (< période / 2 = 125) le message doit être ignoré : %s" % r["a124"]
+    assert r["a125"] == 2, "à 125 ms (pas MOINS que période / 2) le message doit être lu : %s" % r["a125"]
+    assert r["a126"] == 3, "à 126 ms le message doit être lu : %s" % r["a126"]
+    assert r["t"] == [6000, 6125, 6251], "lectures aux horodatages exacts attendus : %s" % r["t"]
+
+
 # --- Re-revue RR-3 (décision du 2026-12-02) : piste d'onglet `mute` / `unmute` -> crochet optionnel `tabEtat` -----
 def test_piste_onglet_mute_unmute_crochet_optionnel_tab_etat() -> None:
     """La piste de l'onglet qui passe `muted` (puis revient) rend `tabActive()` faux (puis vrai) SANS `ended`.
