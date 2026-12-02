@@ -151,7 +151,8 @@ def test_reponse_2xx_sans_texte_vaut_aucune_parole_non_bloquant() -> None:
 })();
 """ % {"etat": _ETAT})
     assert r["etat"]["cache"] is False and r["etat"]["serie"] == 2, r
-    assert r["etat"]["bloquants"] == 0 and r["perdus"] == 2, r
+    # Story 2.3 option A : un blob muet (un 2xx sans texte compte comme no_speech) est jeté, jamais gardé dans lostSegments
+    assert r["etat"]["bloquants"] == 0 and r["perdus"] == 0, r
 
 
 def _classer(status: int, data: dict) -> str:
@@ -650,7 +651,8 @@ recFetch = function () { return Promise.resolve({ ok: true, status: 204,
 })();
 """ % {"etat": _ETAT})
     assert r["etat"]["cache"] is False and r["etat"]["serie"] == 2, r
-    assert r["etat"]["bloquants"] == 0 and r["perdus"] == 2 and r["timers"] == 0, r
+    # Story 2.3 option A : un blob muet (un 204 sans corps compte comme no_speech) est jeté, jamais gardé dans lostSegments
+    assert r["etat"]["bloquants"] == 0 and r["perdus"] == 0 and r["timers"] == 0, r
 
 
 def test_brouillon_dates_hors_plage_ni_nan_ni_null() -> None:
@@ -903,6 +905,7 @@ def test_upload_2xx_corps_vide_ou_blanc_vaut_aucune_parole(ecran: Path, corps: s
     r = _lancer(ecran, [], 900000, r"""
 let muets = 0;
 noteNoSpeech = function () { muets++; };
+function marquerSilence() {}  // Story 2.3 : stub neutre de l'identifiant gelé (contrat § 3), absent de ce harnais
 recFetch = function (url, opts, delai) { fetchs.push({ delai: delai });
   return Promise.resolve({ ok: true, status: 204, text: function () { return Promise.resolve(%s); },
     json: function () { return Promise.reject(new SyntaxError('Unexpected end of JSON input')); } }); };

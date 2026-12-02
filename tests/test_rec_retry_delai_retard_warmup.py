@@ -143,7 +143,7 @@ _SCENARIO = r"""
 """
 
 
-def _upload(copie: bool, reponses: list[dict]) -> dict:
+def _upload(copie: bool, reponses: list[dict], scenario: str = _SCENARIO) -> dict:
     script = _SCRIPT.replace(
         "function copieServeurAcquittee() { return false; }",
         "function copieServeurAcquittee() { return %s; }" % ("true" if copie else "false"),
@@ -177,7 +177,7 @@ def _upload(copie: bool, reponses: list[dict]) -> dict:
     return _node(script % {
         "reponses": json.dumps(reponses), "timeout": 900000, "gen_var": "backupGeneration",
         "rec_retry": REC_RETRY.read_text(encoding="utf-8"),
-        "fonction": _fonction(contenu, "uploadSegment"), "scenario": _SCENARIO,
+        "fonction": _fonction(contenu, "uploadSegment"), "scenario": scenario,
     })
 
 
@@ -244,7 +244,6 @@ def test_occupe_puis_abandon_marqueur_serveur_occupe() -> None:
 @pytest.mark.parametrize("statut,data,attendu", [
     (413, {"detail": "Fichier trop gros : limite 25 Mo — détail serveur ]\nX"}, "(refus serveur 413)"),
     (422, {"error": "Échec de la transcription : worker tué ]"}, "(refus serveur 422)"),
-    (422, {"code": "no_speech", "error": "Aucune parole détectée par Whisper"}, "(aucune parole détectée)"),
 ])
 def test_refus_definitif_libelle_fixe_jamais_le_texte_serveur(statut, data, attendu) -> None:
     r = _upload(False, [{"ok": False, "status": statut, "data": data}])
@@ -254,6 +253,20 @@ def test_refus_definitif_libelle_fixe_jamais_le_texte_serveur(statut, data, atte
     texte = data.get("detail") or data.get("error")
     assert texte[:12] not in m, "le message serveur ne doit pas entrer dans le marqueur"
     assert strip_segment_markers("a\n\n" + m + "\n\nb") == "a\n\nb"
+    assert r["pending"] == 0 and r["onSettle"] == 1
+
+
+def test_aucune_parole_ne_garde_ni_blob_ni_marqueur_perdu() -> None:
+    """Story 2.3 (option A, contrat § 3) : un 422 `no_speech` ne passe plus par `keepLostSegment` — ni blob
+    gardé, ni marqueur « ⚠ [segment … » ; la plage de silence est confiée à `marquerSilence`, une fois, sans
+    `lostId`. (Ce cas était la 3e ligne du paramétrage ci-dessus, qui épinglait le blob gardé.)"""
+    espion = ("const silences = [];\n"
+              "function marquerSilence(id) { silences.push(id === undefined ? null : id); }\n"
+              + _SCENARIO.replace("out.marqueurs = marqueurs;", "out.marqueurs = marqueurs; out.silences = silences;"))
+    r = _upload(False, [{"ok": False, "status": 422,
+                         "data": {"code": "no_speech", "error": "Aucune parole détectée par Whisper"}}], espion)
+    assert r["perdus"] == [] and r["marqueurs"] == [] and r["transcript"] == [], r
+    assert r["silences"] == [None], r
     assert r["pending"] == 0 and r["onSettle"] == 1
 
 

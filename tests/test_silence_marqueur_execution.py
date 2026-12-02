@@ -230,3 +230,59 @@ def test_relance_bloquant_no_speech_sans_marqueur_orphelin() -> None:
     assert "relance possible" in r["avant"], "précondition : le marqueur bloquant est posé"
     assert "relance possible" not in r["apres"]["texte"], "marqueur « relance possible » orphelin dans la transcription"
     assert r["apres"]["id"] not in r["apres"]["perdus"], "le segment muet relancé ne doit pas rester dans lostSegments"
+
+
+def _arret() -> str:
+    """`arreter()` exécute le corps du VRAI gestionnaire d'« Arrêter », extrait du template. Seules ses doublures
+    inertes (minuteurs, enregistreurs, flux, boutons, `release`), absentes du harnais s33, sont fournies ici."""
+    try:
+        from test_repartition_live import _corps_du_gestionnaire
+    except ImportError:  # pragma: no cover
+        from tests.test_repartition_live import _corps_du_gestionnaire
+    return r"""
+  var rotationTimer = 0, backupRotationTimer = 0, jobSubmitTimer = 0, jobRetryTimer = 0, timerId = 0;
+  var segmentRecorder = null, backupRecorder = null, stream = { getTracks: function () { return []; } };
+  var stopBtn = { hidden: false }, startBtn = { hidden: true }, resetBtn = { hidden: true };
+  i2dAudioSource.release = function () {};
+  const arreter = function () { %s };
+""" % _corps_du_gestionnaire(_src(), "stopBtn.addEventListener('click'")
+
+
+def test_arret_reel_puis_verdict_tardif_prolonge_la_meme_plage() -> None:
+    """Décision orchestrateur (2026-12-02) : l'ARRÊT ne clôt pas la plage. Segments muets, puis le VRAI
+    gestionnaire d'arrêt, puis le verdict `no_speech` TARDIF de la dernière tranche (même génération) : il
+    prolonge le MÊME marqueur (k -> k+1) au lieu d'en ouvrir un second « 1 min »."""
+    # P1: `plageSilence = null;` dans le gestionnaire d'arrêt
+    r = _run(_arret() + """
+  await muet(); await muet();
+  enqueueSegment({ type: 'audio/webm' }); await tick();     // dernière tranche, encore en vol
+  arreter();
+  out.actif = recordingActive; out.avant = transcriptSoFar;
+  await repondre(n++, MUET_REP);                            // verdict tardif, même génération
+  out.texte = transcriptSoFar; out.postes = postes.length;
+""")
+    assert r["actif"] is False and r["avant"] == M(2), "précondition : le vrai arrêt a tourné après 2 segments muets"
+    assert r["texte"].count("‖ [") == 1 and r["texte"] == M(3), r["texte"]
+    assert M(1) not in r["texte"] and r["postes"] == 0
+
+
+def test_segment_neuf_mis_en_attente_clot_la_plage() -> None:
+    """Décision orchestrateur (2026-12-02) : un marqueur ⚠ posé APRÈS la plage la clôt, même non bloquant. Après
+    l'arrêt, copie serveur acquittée, un segment « occupé » jusqu'au bout passe « en attente » (non bloquant) : le
+    segment muet suivant ouvre un NOUVEAU marqueur « 1 min » au lieu de prolonger le premier par-dessus le ⚠."""
+    # P1: `plageSilence = null;` retiré de keepLostSegment (clôture réservée aux bloquants : même rouge)
+    r = _run(_arret() + """
+  await muet();
+  arreter();
+  backupConfirmes = 1; backupSegments = [{ path: 'b1' }];  // copie serveur acquittée (hors enregistrement)
+  enqueueSegment({ type: 'audio/webm' }); await tick();
+  clock += TRANSCRIBE_TIMEOUT_MS + 1;                       // patience « occupé » épuisée
+  await repondre(n++, BUSY);
+  out.attente = lostSegments.map(s => ({ attente: s.attente, blocking: s.blocking }));
+  await muet();
+  out.texte = transcriptSoFar;
+""")
+    assert r["attente"] == [{"attente": True, "blocking": False}], r["attente"]
+    texte = r["texte"]
+    assert texte.count(M(1)) == 2 and texte.count("‖ [") == 2, texte
+    assert texte.index(M(1)) < texte.index("⚠ [segment ") < texte.rindex(M(1)), "ordre : 1 min, en attente, 1 min"

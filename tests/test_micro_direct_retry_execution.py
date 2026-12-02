@@ -291,10 +291,22 @@ def test_pending_est_tenu_pendant_les_relances_du_transient(ecran) -> None:
 
 
 def test_no_speech_reste_non_bloquant_sans_retry(ecran) -> None:
-    r = _jouer(ecran, [{"ok": False, "status": 422, "data": {"code": "no_speech", "error": "silence"}}])
+    scenario = _SCENARIO_GENERIQUE
+    if ecran.name == "record_libre.html":
+        # Story 2.3 (option A) : espion du producteur de la plage de silence.
+        scenario = ("const silences = [];\n"
+                    "function marquerSilence(id) { silences.push(id === undefined ? null : id); }\n"
+                    + scenario.replace("out.onSettle = appels.onSettle;",
+                                       "out.onSettle = appels.onSettle; out.silences = silences;"))
+    r = _jouer(ecran, [{"ok": False, "status": 422, "data": {"code": "no_speech", "error": "silence"}}], scenario)
     assert r["delais_programmes"] == []
     assert r["nb_fetch"] == 1 and r["rejoues"] == 0
-    assert len(r["perdus"]) == 1 and r["perdus"][0]["blocking"] is False
+    if ecran.name == "record_libre.html":
+        # Blob jeté, rien dans le bandeau ; la plage est confiée à `marquerSilence` (sans lostId).
+        assert r["perdus"] == [] and r["silences"] == [None], r
+        assert r["pending"] == 0 and r["onSettle"] == 1
+    else:
+        assert len(r["perdus"]) == 1 and r["perdus"][0]["blocking"] is False
 
 
 @pytest.mark.parametrize("reponse", [

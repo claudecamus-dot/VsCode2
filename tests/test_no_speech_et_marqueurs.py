@@ -424,7 +424,13 @@ def test_un_segment_refuse_en_422_garde_son_audio_et_son_bouton_de_relance(
 
     Même limite que ci-dessus : présence dans le HTML rendu, faute de harnais JS
     dans ce projet. Les marqueurs choisis sont ceux dont la disparition
-    signalerait un retour au comportement d'avant."""
+    signalerait un retour au comportement d'avant.
+
+    MISE À JOUR (Story 2.3, 2026-12-01) : sur record-libre, un 422 `no_speech`
+    ne garde PLUS son blob (option A du contrat) : la plage de silence est notée
+    dans la transcription par `marquerSilence`, prouvé à l'exécution par
+    tests/test_silence_marqueur_execution.py. L'appel `keepLostSegment(...)`
+    épinglé ci-dessous reste celui des AUTRES 422 (bloquants, `!muet` vrai)."""
     mission_id = _mission_id(client)
     html = client.get(f"/missions/{mission_id}/interviews/{path_suffix}").text
 
@@ -529,4 +535,10 @@ def test_les_relances_sont_gelees_pendant_l_enregistrement_et_la_liste_plafonnee
     assert "var LOST_LIST_MAX = 8;" in html
     assert "var place = Math.max(0, LOST_LIST_MAX - bloquantsVisibles.length);" in html
     assert "muets.slice(-place)" in html
-    assert "segment(s) sans parole détectée non affiché(s)" in html
+    if path_suffix == "record-libre":
+        # Story 2.3 (contrat § 3) : un `no_speech` n'entre plus dans `lostSegments`,
+        # les lignes repliées ne sont donc plus « sans parole détectée ».
+        assert "autre(s) segment(s) non affiché(s) — " in html
+        assert "segment(s) sans parole détectée non affiché(s)" not in html
+    else:
+        assert "segment(s) sans parole détectée non affiché(s)" in html
