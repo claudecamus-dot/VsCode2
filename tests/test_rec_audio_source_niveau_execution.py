@@ -18,7 +18,12 @@ qu'avant le worker. Les suivants ajoutent un faux `Worker` (`_audio(..., worker=
 Le faux `AudioContext` compte tout : contextes, analyseurs, branchements (`connect`), `resume`, `close`.
 Le faux `Worker` compte les constructions, garde les messages reçus de la page (`recus`), l'état
 `termine`, et livre à la demande un message (`tic()`, même après `terminate()` : message déjà en file)
-ou une erreur (`erreur()`).
+ou une erreur (`erreur()`). Les fausses pistes gardent leurs écouteurs ; `emettre(piste, 'mute')` les
+appelle (re-revue RR-3).
+
+Re-revue du 2026-12-02 : RR-1, un message du worker arrivé moins d'une demi-période après le précédent
+ACCEPTÉ est ignoré (rafale regroupée, repli inchangé) ; RR-3, crochet optionnel `tabEtat` appelé quand la
+piste de l'onglet passe `muted` ou revient.
 """
 from __future__ import annotations
 
@@ -60,7 +65,9 @@ AudioContext.prototype = {
     return a;
   }
 };
-function piste(nom) { return { nom: nom, readyState: 'live', muted: false, stop: function () {}, addEventListener: function () {} }; }
+function piste(nom) { const p = { nom: nom, readyState: 'live', muted: false, stop: function () {}, ecoute: {},
+  addEventListener: function (ev, fn) { (p.ecoute[ev] = p.ecoute[ev] || []).push(fn); } }; return p; }
+function emettre(p, ev) { (p.ecoute[ev] || []).forEach(function (fn) { fn({ type: ev }); }); }   // événement de piste
 function flux(nom, audio) { const p = [piste(nom + '-a'), piste(nom + '-v')];
   return { getAudioTracks: function () { return audio ? [p[0]] : []; }, getTracks: function () { return p; } }; }
 const mic = flux('mic', true), onglet = flux('tab', true);
@@ -498,3 +505,144 @@ out.distant = { workers: workers.length, intervalles: vivants(),
 """, worker=True)
     assert r == {"local": {"workers": 0, "intervalles": 0, "contextes": 0},
                  "distant": {"workers": 0, "intervalles": 0, "mesures": 0}}
+
+
+# --- Re-revue RR-1 (arbitrage du 2026-12-02) : regroupement des messages du worker -------------------------------
+def test_rafale_du_worker_regroupee_en_une_lecture_repli_jamais_regroupe() -> None:
+    """Chemin worker : des messages à la période exacte sont TOUS lus ; une rafale de 20 messages en moins de 5 ms
+    (file vidée après un blocage du fil principal) donne UNE lecture, et le message suivant, à l'heure, est lu.
+    Le repli `setInterval` (même `repli()` que sans `Worker`) n'est jamais regroupé : deux tours au même instant
+    donnent deux lectures, comme avant."""
+    # P1: garde de regroupement retirée de w.onmessage (20 lectures pour la rafale) ; regroupement posé dans
+    # `lecture`, donc aussi sur le repli
+    r = _audio("""
+const recus = [];
+src.on({ niveau: enreg(recus) });
+await src.acquire(false);
+""" + _WORKER + """
+tics(w, 5);                                                       // période exacte : toutes lues
+out.periode = recus.length;
+horloge += 250;
+for (let i = 0; i < 20; i++) { w.tic(); horloge += 0.25; }        // 20 messages en 5 ms
+out.rafale = recus.length - out.periode;
+tics(w, 1);                                                       // à l'heure après la rafale
+out.apres = recus.length;
+src.release();
+workerMode = 'leve';                                              // constructeur qui lève : repli setInterval
+await src.acquire(false);
+const tour = intervalles.filter(function (x) { return x.ms === 250 && !x.efface; })[0];
+const avant = recus.length;
+if (tour) { tour.fn(); tour.fn(); }                               // deux tours au MÊME instant
+out.repli = recus.length - avant;
+""", worker=True)
+    assert r["worker"] is True, _SANS_WORKER
+    assert r["periode"] == 5, "à la période exacte, chaque message doit être lu"
+    assert r["rafale"] == 1, "une rafale de 20 messages en 5 ms doit donner UNE lecture, pas %s" % r["rafale"]
+    assert r["apres"] == 7, "le message à l'heure après la rafale doit être lu"
+    assert r["repli"] == 2, "le repli setInterval ne doit jamais être regroupé"
+
+
+def test_flux_du_worker_toutes_les_100_ms_une_lecture_sur_deux_sans_famine() -> None:
+    """Un message toutes les 100 ms (moins d'une demi-période de 250 ms d'écart) : une lecture sur deux, à 200 ms
+    d'intervalle. La référence ne bouge QUE sur un message accepté ; sinon chaque message ignoré repousserait le
+    suivant et plus rien ne serait lu (famine)."""
+    # P1: référence « dernier accepté » déplacée aussi par un message ignoré (famine : une seule lecture)
+    r = _audio("""
+const recus = [];
+src.on({ niveau: enreg(recus) });
+await src.acquire(false);
+""" + _WORKER + """
+for (let i = 0; i < 20; i++) { horloge += 100; w.tic(); }        // 5100, 5200, ..., 7000
+out.t = recus.map(function (x) { return x.t; });
+""", worker=True)
+    assert r["worker"] is True, _SANS_WORKER
+    assert r["t"] == [5100 + 200 * k for k in range(10)], "une lecture sur deux attendue : %s" % r["t"]
+
+
+def test_horloge_redemarree_repart_a_neuf_message_de_l_ancien_worker_ignore() -> None:
+    """La référence du regroupement est propre à CHAQUE horloge démarrée. Arrêter puis Démarrer moins de 125 ms
+    après le dernier message accepté : le premier message du nouveau worker est lu. Un message tardif de l'ancien
+    worker n'est pas lu et n'entame pas la nouvelle horloge ; le nouveau worker regroupe à son tour."""
+    # P1: référence « dernier accepté » partagée entre deux horloges (premier message du nouveau worker ignoré)
+    r = _audio("""
+const recus = [];
+src.on({ niveau: enreg(recus) });
+await src.acquire(false);
+""" + _MESURE + _CLOSE_ASYNCHRONE + _WORKER + """
+tics(w, 1);                                                       // accepté à 5250
+src.release();
+await src.acquire(false);
+const w2 = workers[1];
+horloge += 20; w.tic();                                           // ancien worker, message tardif : ignoré
+horloge += 30; if (w2) w2.tic();                                  // 50 ms après le dernier accepté : lu
+out.premier = recus.map(function (x) { return x.t; });
+horloge += 10; if (w2) w2.tic();                                  // 10 ms plus tard : regroupé
+out.second = recus.length;
+""", worker=True)
+    assert r["mesure"] is True, "aucun contexte de mesure créé : le crochet `niveau` est ignoré"
+    assert r["worker"] is True, _SANS_WORKER
+    assert r["premier"] == [5250, 5300], "le premier message d'une horloge neuve doit être lu : %s" % r["premier"]
+    assert r["second"] == 2, "le nouveau worker doit regrouper à son tour"
+
+
+# --- Re-revue RR-3 (décision du 2026-12-02) : piste d'onglet `mute` / `unmute` -> crochet optionnel `tabEtat` -----
+def test_piste_onglet_mute_unmute_crochet_optionnel_tab_etat() -> None:
+    """La piste de l'onglet qui passe `muted` (puis revient) rend `tabActive()` faux (puis vrai) SANS `ended`.
+    Sans crochet `tabEtat` (`record.html` n'enregistre que `levels` et `tabLost`), un `mute` ne lève pas ;
+    enregistré par `on({ tabEtat })`, il est appelé à chaque bascule, `tabActive()` déjà à jour ; `ended`
+    reste à `tabLost` seul."""
+    # P1: écouteur `mute` de la piste d'onglet retiré (crochet jamais appelé à la coupure)
+    r = _audio("""
+const etats = [], perdus = [];
+src.on({ levels: function () {}, tabLost: function () { perdus.push(src.tabActive()); } });
+await src.shareTab();
+const p = onglet.getAudioTracks()[0];
+let leve = null;
+try { p.muted = true; emettre(p, 'mute'); p.muted = false; emettre(p, 'unmute'); } catch (e) { leve = e.message; }
+out.sans_crochet = { leve: leve, actif: src.tabActive() };
+src.on({ tabEtat: function () { etats.push(src.tabActive()); } });
+p.muted = true; emettre(p, 'mute');
+out.coupe = { etats: etats.slice(), actif: src.tabActive() };
+p.muted = false; emettre(p, 'unmute');
+out.rendue = { etats: etats.slice(), actif: src.tabActive() };
+p.readyState = 'ended'; emettre(p, 'ended');
+out.fin = { etats: etats.slice(), perdus: perdus.slice() };
+""")
+    assert r["sans_crochet"] == {"leve": None, "actif": True}, "sans crochet `tabEtat`, un `mute` ne doit pas lever"
+    assert r["coupe"] == {"etats": [False], "actif": False}, "piste coupée : `tabEtat` appelé, tabActive() faux"
+    assert r["rendue"] == {"etats": [False, True], "actif": True}, "piste rendue : `tabEtat` appelé, tabActive() vrai"
+    assert r["fin"] == {"etats": [False, True], "perdus": [False]}, "`ended` reste à `tabLost` : %s" % r["fin"]
+
+
+def test_tab_etat_ignore_apres_release_ou_pour_un_flux_remplace() -> None:
+    """Un `mute` d'une session close (`release()`) ou d'un flux remplacé (repartage) n'appelle pas `tabEtat` ;
+    celui de la piste COURANTE, si. Le bac rend le MÊME objet flux à chaque partage : après `release()` puis un
+    nouveau partage, un événement n'appelle le crochet qu'UNE fois (l'écouteur de la session close se tait)."""
+    # P1: garde de génération et d'identité du flux retirée de l'écouteur `mute`/`unmute` de l'onglet
+    r = _audio("""
+const appels = [];
+src.on({ tabEtat: function () { appels.push(src.tabActive()); } });
+await src.shareTab();
+const p = onglet.getAudioTracks()[0];
+src.release();
+p.muted = true; emettre(p, 'mute');
+out.apres_release = appels.length;
+p.muted = false;
+await src.shareTab();                                             // nouvelle session, MÊME objet flux (bac)
+p.muted = true; emettre(p, 'mute');
+out.nouvelle_session = appels.slice();
+p.muted = false;
+const onglet2 = flux('tab2', true);
+navigator.mediaDevices.getDisplayMedia = function () { return Promise.resolve(onglet2); };
+await src.shareTab();                                             // repartage : onglet2 remplace onglet
+const avant = appels.length;
+p.muted = true; emettre(p, 'mute');                               // l'ANCIENNE piste
+out.flux_remplace = appels.length - avant;
+const p2 = onglet2.getAudioTracks()[0];
+p2.muted = true; emettre(p2, 'mute');                             // la piste COURANTE
+out.courant = appels.slice(avant);
+""")
+    assert r["apres_release"] == 0, "un événement d'une session close ne doit pas appeler `tabEtat`"
+    assert r["nouvelle_session"] == [False], "un seul appel attendu (session close ignorée) : %s" % r["nouvelle_session"]
+    assert r["flux_remplace"] == 0, "un événement d'un flux remplacé ne doit pas appeler `tabEtat`"
+    assert r["courant"] == [False], "la piste courante qui se coupe doit appeler `tabEtat` : %s" % r["courant"]

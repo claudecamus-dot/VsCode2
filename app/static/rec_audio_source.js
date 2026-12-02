@@ -52,6 +52,7 @@
   var micAnalyser = null, tabAnalyser = null;
   var meterTimer = null;
   var onTabLost = null, onLevels = null, onIssue = null, onNiveau = null;
+  var onTabEtat = null;        // crochet OPTIONNEL : piste d'onglet `mute`/`unmute`, voir shareTab()
   var ctxMesure = null, timerMesure = null;   // Story 2.3 : mesure de niveau, voir demarrerMesure()
   var tabEnded = false;
   var partageEnCours = false;  // mutex : voir shareTab()
@@ -229,7 +230,7 @@
      relié à RIEN (ni dest, ni enregistreur, ni destination). Aucun tick tant que le contexte n'est pas
      `running` (suspendu = zéros = faux « plat » : échec ouvert). Sans crochet `niveau` : rien n'est créé.
      Horloge (revue § B, ADR 0002) : un worker dédié poste un message par période, chacun déclenche la
-     même lecture ; onglet caché, un setInterval de page tombe à 1/s. Repli sur setInterval si `Worker`
+     même lecture (une rafale est regroupée : re-revue RR-1) ; onglet caché, un setInterval de page tombe à 1/s. Repli sur setInterval si `Worker`
      manque, si son constructeur lève ou sur son `error` (404, refus CSP) : jamais deux horloges. */
   var URL_HORLOGE = '/static/rec_horloge_mesure.js';
   var workerMesure = null;
@@ -243,9 +244,20 @@
     }
     if (typeof Worker !== 'function') { repli(); return; }
     var w = null;
+    // Re-revue RR-1 (arbitrage du 2026-12-02) : après un blocage du fil principal, les messages en file
+    // arrivent en rafale et reliraient le même instantané de l'analyseur. Un message arrivé moins d'une
+    // demi-période après le précédent ACCEPTÉ est ignoré (horloge de la lecture : performance.now()).
+    // Référence propre à CETTE horloge, déplacée par un message accepté seulement. Repli inchangé.
+    var dernierAccepte = -Infinity;
     try {
       w = new Worker(URL_HORLOGE);
-      w.onmessage = function () { if (workerMesure === w) lecture(); };
+      w.onmessage = function () {
+        if (workerMesure !== w) return;     // worker d'une mesure arrêtée ou déjà remplacé : ignoré
+        var t = performance.now();
+        if (t - dernierAccepte < periode / 2) return;
+        dernierAccepte = t;
+        lecture();
+      };
       w.onerror = function () {
         if (workerMesure !== w) return;     // worker d'une mesure arrêtée ou déjà remplacé : ignoré
         workerMesure = null;
@@ -383,6 +395,15 @@
         tabEnded = true;
         if (onTabLost) onTabLost();
       });
+      // Re-revue RR-3 (décision du 2026-12-02) : une piste `muted` rend tabActive() faux SANS `ended`.
+      // L'écran est prévenu à la bascule, dans les deux sens. Ignoré pour une session close (release)
+      // ou un flux remplacé (repartage).
+      var etatOnglet = function () {
+        if (genDepart !== generation || tabStream !== s) return;
+        if (onTabEtat) onTabEtat();
+      };
+      pistes[0].addEventListener('mute', etatOnglet);
+      pistes[0].addEventListener('unmute', etatOnglet);
       return acquireMic().then(buildMix, function (err) {
         // Le micro était déjà acquis à ce stade pour toute session en cours
         // (`acquireMic()` le sert en cache) — ce rejet ne peut donc arriver
@@ -434,6 +455,7 @@
       if (opts.levels) onLevels = opts.levels;
       if (opts.issue) onIssue = opts.issue;
       if (opts.niveau) onNiveau = opts.niveau;
+      if (opts.tabEtat) onTabEtat = opts.tabEtat;
     }
   };
 })();
