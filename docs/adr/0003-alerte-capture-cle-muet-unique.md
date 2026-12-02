@@ -71,9 +71,7 @@ personne ») font courir trois risques :
      2026-12-02, résidu de la première version fermé). La case n'est verrouillée qu'à la
      résolution (`:3078`) : une case basculée pendant l'attente de la permission du micro
      aurait décalé le terme de ce qu'`acquire` avait reçu au clic. Avec `melangeVoulu`, ce
-     qu'`acquire` reçoit et ce que l'écran retient sont une seule valeur ; seul
-     `tabActive()` est relu à la résolution, comme `acquire` le fait dans sa propre
-     microtâche, juste avant de résoudre (même tour que le `.then` de l'écran).
+     qu'`acquire` reçoit et ce que l'écran retient sont une seule valeur ; seul `tabActive()`, relu à la résolution (`acquire` l'évalue avant `buildMix()`, qui peut résoudre plus tard : si la piste se termine entre les deux lectures, le drapeau est faux alors que le flux est le mélange, soit une alerte de trop, jamais une alerte manquée). Le succès de `demanderPartage` ne pose le drapeau qu'en cours d'enregistrement (`if (recordingActive)`, `:1242`) : « Arrêter » cliqué pendant la fenêtre de partage l'a déjà remis à faux, et un partage réussi après l'arrêt ou avant « Démarrer » ne doit pas le reposer (test `test_arret_pendant_la_fenetre_de_partage_le_partage_reussi_ne_pose_pas_le_drapeau`).
    - Le même terme, `niveauAlerte()`, est lu aux trois sites : la clé, le préfixe
      d'onglet (point 4) et la ligne de durée. Il était écrit inline trois fois ; la
      re-revue (RR-5) l'a nommé, pour qu'un site ne puisse plus diverger des deux autres.
