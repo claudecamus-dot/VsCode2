@@ -19,8 +19,8 @@ Détail, mesures et historique de chaque section — à lire quand la section s'
 [routage-bmad](references/routage-bmad.md) · [veille](references/veille.md) ·
 [salles](references/salles.md) · [journal](references/journal.md).
 
-<!-- SOCLE-PROVENANCE: socle : c9e22902 du 2026-12-10 -->
-> **Socle généré** — tout ce qui suit `## Méthode` vient du hub de supervision (`c9e22902`, 2026-12-10) et sera **réécrit** à la prochaine propagation.
+<!-- SOCLE-PROVENANCE: socle : 4b3f62bb du 2026-12-10 -->
+> **Socle généré** — tout ce qui suit `## Méthode` vient du hub de supervision (`4b3f62bb`, 2026-12-10) et sera **réécrit** à la prochaine propagation.
 > Le chapitre « Portée sur ce projet » ci-dessous, lui, n'est jamais réécrit : c'est le travail local.
 
 ## Portée sur ce projet
@@ -268,8 +268,8 @@ l'utilisateur : l'orchestrateur peut **proposer** une bascule (`/model`), jamais
 
 | Modèle | Pour | Exemple |
 | --- | --- | --- |
-| Sonnet | Défaut de tout sous-agent : fan-out mécanique (recherches, extraction, inventaires), exploration de code, implémentation standard, revue ciblée | 4 × Explore sur des questions factuelles ; general-purpose sur une feature bornée |
-| Opus / Fable | Structurant : architecture, plan complexe, revue adversariale, arbitrage | Plan, revue de conception |
+| Sonnet | Défaut de tout sous-agent : fan-out mécanique (recherches, extraction, inventaires), exploration de code, implémentation standard, revue T1 | 4 × Explore sur des questions factuelles ; general-purpose sur une feature bornée |
+| Opus / Fable | Structurant : architecture, plan complexe, revue adversariale, trois voix de revue T2, arbitrage | Plan, revue de conception |
 
-Haiku n'est plus routé (2026-10-03). Décision n°6, table modèle × effort, `effort` passé à
+Haiku n'est plus routé (2026-10-03, agents maison : Sonnet low le 2026-12-09). Décision n°6, table modèle × effort, `effort` passé à
 l'appel Agent : [détail](references/regles-detaillees.md) § « Routage modèle × effort ».
