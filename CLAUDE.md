@@ -6,6 +6,8 @@ l'export `.pptx` produit par `app/services/pptx_export/`.
 
 ## Commandes
 
+sonar : voir sonar-project.properties
+
 Le venv du projet porte les dépendances — `py -m pytest` échoue en collecte
 (`ModuleNotFoundError: fastapi`), il pointe le Python global.
 
