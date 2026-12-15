@@ -4,7 +4,7 @@ Why: three separate ``py`` processes per prompt (1.9-6 s start-up each on this
 machine, see guard_dispatch_pretooluse.py). This dispatcher starts ONE interpreter,
 reads stdin ONCE (bounded), then runs each hook's own ``main()`` in-process, in the
 order given on the command line (settings.json: orchestrator_gate, faucher_orphelins,
-rappel_rotation_session), feeding it the payload through the ``_FLUX_STDIN`` hook the
+rappel_rotation_session, provenance_gmah, story_mode), feeding it the payload through the ``_FLUX_STDIN`` hook the
 stdin helper already honours. The hooks stay untouched and work standalone.
 
 In-process, not subprocess: a subprocess per hook would bring back the three
@@ -28,7 +28,19 @@ import sys
 ICI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ICI)
 
-HOOKS = ("orchestrator_gate", "faucher_orphelins", "rappel_rotation_session", "provenance_gmah")
+HOOKS = ("orchestrator_gate", "faucher_orphelins", "rappel_rotation_session", "provenance_gmah",
+         "story_mode")
+# story 15.23: in-session cleanup trigger lives in scripts/, not in the hooks directory
+# (no new hook: one more entry of THIS dispatcher, only when settings.json names it
+# explicitly; never part of the default HOOKS, so a bare call stays side-effect free).
+# story 22.9: HALT-QUALITE lift by typed phrase (plancher_qualite.main_hook), same rule.
+# plancher_qualite is HUB-ONLY: scripts/plancher_qualite.py is not exported in the kit
+# (absent elsewhere = the dispatcher skips it, fail-open).
+SCRIPTS = {"purge_session": os.path.join(ICI, "..", "..", "scripts"),
+           "plancher_qualite": os.path.join(ICI, "..", "..", "scripts")}
+# s-bgcheck (2026-11-27): background-work signal, same rule as SCRIPTS (run only when
+# settings.json names it; it writes a per-session stamp, so never part of a bare call).
+OPTIONNELS = ("signal_arriere_plan",)
 DELAI = 10.0
 WATCHDOG_S = 40.0  # < settings.json timeout
 
@@ -59,7 +71,8 @@ def _noms(argv):
         elif not a.startswith("--"):
             nom = a[:-3] if a.endswith(".py") else a
             # whitelist: only the known hooks, never a path (no separator, no "..")
-            if nom in HOOKS and not any(c in nom for c in ("/", "\\", "..")):
+            if (nom in HOOKS or nom in SCRIPTS or nom in OPTIONNELS) and not any(
+                    c in nom for c in ("/", "\\", "..")):
                 noms.append(nom)
             else:
                 _err(f"guard_dispatch_userpromptsubmit: {a!r} hors liste, ignore\n")
@@ -98,7 +111,7 @@ def _executer(nom, brut, argv):
     """Run one hook -> its stdout ('' on any failure)."""
     out, err = io.StringIO(), io.StringIO()
     try:
-        spec = importlib.util.spec_from_file_location(nom, os.path.join(ICI, nom + ".py"))
+        spec = importlib.util.spec_from_file_location(nom, os.path.join(SCRIPTS.get(nom, ICI), nom + ".py"))
         mod = importlib.util.module_from_spec(spec)
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             spec.loader.exec_module(mod)
@@ -107,7 +120,10 @@ def _executer(nom, brut, argv):
             # --limite-min only reaches modules exposing _limite_argv (faucher_orphelins).
             # Unchanged behaviour: taskkill children started by the faucheur may outlive
             # the dispatcher (os._exit at the end does not wait for them).
-            if hasattr(mod, "_limite_argv"):
+            # main_hook is reserved to plancher_qualite: any other module keeps --limite-min
+            if nom == "plancher_qualite" and hasattr(mod, "main_hook"):
+                code = mod.main_hook()
+            elif hasattr(mod, "_limite_argv"):
                 code = mod.main(limite_min=mod._limite_argv(["x", *argv]))
             else:
                 code = mod.main()

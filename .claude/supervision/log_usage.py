@@ -12,7 +12,30 @@ import os
 import re
 import sys
 
+
+def _charger_grammaire():
+    """Single slot grammar (story 29.2), looked up next to this file, then in the hub canon.
+    Absent (a kit copy without it): None, and the readers below keep their own regex."""
+    import importlib.util
+    ici = os.path.dirname(os.path.abspath(__file__))
+    for chemin in (os.path.join(ici, "grammaire_rendu.py"),
+                   os.path.join(ici, "..", "dispositif", "canon", "grammaire_rendu.py")):
+        if not os.path.isfile(chemin):
+            continue
+        try:
+            spec = importlib.util.spec_from_file_location("grammaire_rendu", chemin)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+        except Exception:  # noqa: BLE001 - fail-open: the hook never stops on a lookup
+            return None
+    return None
+
+
+_GRAMMAIRE = _charger_grammaire()
+
 # Forme deja utilisee par l'orchestrateur dans le brief d'une salle : « BUDGET : 45 min ».
+# Repli seulement quand la grammaire unique est absente (story 29.3).
 _RE_BUDGET = re.compile(r"BUDGET\s*:\s*(\d+)\s*min", re.IGNORECASE)
 
 
@@ -23,6 +46,8 @@ _RE_STATUT = re.compile(r"^[ \t*_`#>-]*STATUT\s*:[\s*_`]*([A-Za-z\u00c0-\u00ff]+
 _RE_EFFORT_REDUIT = re.compile(
     r"all[e\u00e9]g[e\u00e9]|effort\s+r[e\u00e9]duit|faute\s+de\s+temps", re.IGNORECASE)
 _FENETRE_RENDU = 4000
+# Fence line of a fenced code block, same form as the grammar's (story 29.3).
+_RE_CLOTURE = re.compile(r"^[ \t]*(?:```|~~~)", re.MULTILINE)
 _PLAFOND_EFFORT = 200_000
 _STATUTS_RENDU = {"fini": "fini", "partiel": "partiel", "bloque": "bloque",
                   "bloqu\u00e9": "bloque"}
@@ -42,11 +67,24 @@ def qualifier_rendu(texte) -> dict:
     # un rendu geant ne doit pas rendre le hook SubagentStop lent). La reduction
     # d'effort, elle, se dit souvent EN TETE du rendu : elle se cherche sur tout le
     # texte, plafonne a _PLAFOND_EFFORT (regex sans retour arriere, temps lineaire).
-    fin = texte[-_FENETRE_RENDU:]
-    trouves = _RE_STATUT.findall(fin)
+    debut = max(0, len(texte) - _FENETRE_RENDU)
+    fin = texte[debut:]
     statut = "non declare"
-    if trouves:
-        statut = _STATUTS_RENDU.get(trouves[-1].lower(), "non declare")
+    if _GRAMMAIRE is not None:  # story 29.3: one reading of STATUT for the whole hub
+        # The grammar skips fenced code: a window that starts INSIDE a fenced block would
+        # invert its code/prose parity and hide the final block (count the fences before).
+        if len(_RE_CLOTURE.findall(texte, 0, debut)) % 2:
+            fin = "```\n" + fin
+        lu = _GRAMMAIRE.statut(fin)
+        if lu.get("connu"):
+            valeur = lu["valeur"]
+            for accent in ("é", "è", "ê"):
+                valeur = valeur.replace(accent, "e")
+            statut = _STATUTS_RENDU.get(valeur, "non declare")
+    else:
+        trouves = _RE_STATUT.findall(fin)
+        if trouves:
+            statut = _STATUTS_RENDU.get(trouves[-1].lower(), "non declare")
     return {"statut_rendu": statut,
             "effort_reduit": bool(_RE_EFFORT_REDUIT.search(texte[:_PLAFOND_EFFORT]))}
 
@@ -55,6 +93,9 @@ def _budget_declare(prompt):
     """Budget en minutes lu dans le brief, ou None si absent/illisible."""
     if not isinstance(prompt, str):
         return None
+    if _GRAMMAIRE is not None:  # story 29.3: « 18 + 10 min » is 28, not 18
+        total = _GRAMMAIRE.budget(prompt).get("total")
+        return total if isinstance(total, int) and total > 0 else None
     trouve = _RE_BUDGET.search(prompt)
     if not trouve:
         return None
@@ -87,6 +128,101 @@ USAGE_PATH = os.environ.get("AGENT_SUPERVISION_USAGE") or os.path.join(
 # sa ligne n'est donc pas un lancement en attente de fin, et la compter comme telle
 # decalerait le FIFO d'un cran a chaque salle.
 STATUTS_TERMINAUX = ("completed", "error", "failed", "cancelled", "aborted")
+
+
+# HYPOTHESIS (unverified): the real SubagentStop payload keys are only known from this file
+# (hook_event_name, session_id, agent_id, agent_type, agent_transcript_path,
+# last_assistant_message); no sample in refus_stdin.jsonl carries a stop reason. The reason
+# keys below are guesses, matched on EXACT tokens only; anything else falls back to "fin".
+_TOKENS_ARRET = frozenset({"interrupt", "interrupted", "cancel", "cancelled", "canceled",
+                           "abort", "aborted", "killed"})
+_TOKENS_ERREUR = frozenset({"api_error", "api-error", "error"})
+
+
+def typer_fin(data) -> str:
+    """Typed end reason of a sub-agent: fin | arret | erreur-api (story 25.4)."""
+    if data.get("error") or data.get("api_error"):
+        return "erreur-api"
+    for k in ("stop_reason", "reason"):
+        v = str(data.get(k) or "").strip().lower()
+        if v in _TOKENS_ERREUR:
+            return "erreur-api"
+        if v in _TOKENS_ARRET:
+            return "arret"
+    return "fin"
+
+
+# Story 30.1 (AC30.1.2): join key between an invocation of this journal and its run of
+# runs.jsonl. `session_id` was chosen by measurement on the real journals (2026-12-04):
+# present on 2338/2338 Agent/Task invocations, while no invocation carries a run id
+# (0/2338) and log_run mints the run id at write time, AFTER the work it describes.
+CLE_JOINTURE = "session_id"
+# Measured on 2026-12-04: set in the Bash environment of a Claude Code session, sub-agents
+# included, and equal to the `session_id` of that session's hook payloads. Fallback only:
+# the payload value always wins.
+ENV_SESSION = "CLAUDE_CODE_SESSION_ID"
+
+
+def _session_id(data: dict):
+    """`session_id` of the payload, else the session env variable, else the payload value."""
+    sid = data.get("session_id")
+    if isinstance(sid, str) and sid.strip():
+        return sid
+    env = os.environ.get(ENV_SESSION)
+    if isinstance(env, str) and env.strip():
+        return env
+    return sid
+
+
+def _instant_local(valeur):
+    """Aware datetime of an ISO string, or None (naive = local time, like log_run)."""
+    if not isinstance(valeur, str):
+        return None
+    try:
+        t = datetime.datetime.fromisoformat(valeur)
+    except ValueError:
+        return None
+    return t.astimezone() if t.tzinfo is None else t
+
+
+def joindre_aux_runs(invocations, runs) -> list:
+    """Run of each invocation (its `run_id`, else its `ts`), or None; never raises.
+
+    Rule: an invocation belongs to the FIRST run of the same `session_id` whose `ts` is not
+    earlier than the invocation, provided that run's `debut`, when present, is not later
+    than the invocation. No run of the session after it, a key missing on either side, or
+    an unreadable `ts`: None (an unjoined invocation is better than a guessed one).
+    """
+    par_session = {}
+    for r in runs or []:
+        if not isinstance(r, dict):
+            continue
+        sid, fin = r.get(CLE_JOINTURE), _instant_local(r.get("ts"))
+        if not (isinstance(sid, str) and sid.strip()) or fin is None:
+            continue
+        ident = r.get("run_id") if isinstance(r.get("run_id"), str) and r["run_id"] else r["ts"]
+        par_session.setdefault(sid, []).append((fin, _instant_local(r.get("debut")), ident))
+    for lst in par_session.values():
+        lst.sort(key=lambda x: x[0])
+    out = []
+    for inv in invocations or []:
+        trouve = None
+        if isinstance(inv, dict):
+            t = _instant_local(inv.get("ts"))
+            sid = inv.get(CLE_JOINTURE)
+            if t is not None and isinstance(sid, str) and sid.strip():
+                for fin, debut, ident in par_session.get(sid, []):
+                    if fin >= t:
+                        trouve = ident if debut is None or debut <= t else None
+                        break
+        out.append(trouve)
+    return out
+
+
+def part_joignable(invocations, runs) -> tuple:
+    """(invocations joined to a run, invocations given), by `joindre_aux_runs`."""
+    trouves = joindre_aux_runs(invocations, runs)
+    return sum(1 for x in trouves if x is not None), len(trouves)
 
 
 def main() -> int:
@@ -122,12 +258,13 @@ def main() -> int:
     # Sans lui, un fan-out dont une branche meurt est indiscernable d'un fan-out
     # complet — exactement le genre de non-convergence que le superviseur cherche.
     if data.get("hook_event_name") == "SubagentStop":
-        session_id = data.get("session_id")
+        session_id = _session_id(data)
         agent_id = data.get("agent_id")
         entry = {"ts": horodate, "session_id": session_id,
                  "event": "subagent-stop",
                  "agent_id": agent_id if isinstance(agent_id, str) else None,
-                 "agent_type": data.get("agent_type")}
+                 "agent_type": data.get("agent_type"),
+                 "motif_fin": typer_fin(data)}
         mesure = _jetons_du_transcript(data.get("agent_transcript_path"))
         duree_transcript = mesure.pop("duree_s", None)
         if duree_transcript is not None:
@@ -154,7 +291,7 @@ def main() -> int:
     tool_input = data.get("tool_input") or {}
     entry = {
         "ts": horodate,
-        "session_id": data.get("session_id"),
+        CLE_JOINTURE: _session_id(data),
         "tool": tool,
         "skill": tool_input.get("skill"),
         "subagent_type": tool_input.get("subagent_type")

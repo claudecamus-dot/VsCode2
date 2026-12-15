@@ -132,11 +132,11 @@ cible, une cible à la fois. Mémoire du hub
       "checkpoint": false
     }
   ],
-  "regle_reprise": "une relance ciblée par étape en échec de contrat, puis escalade utilisateur avec l'état réel du/des dépôt(s) cible(s)"
+  "regle_reprise": "une relance ciblée par étape en échec de contrat, puis escalade utilisateur avec l'état réel du/des dépôt(s) cible(s) ; un sous-agent mort sur erreur API se reprend par SendMessage vers son agentId, jamais relancé de zéro"
 }
 ```
 
-<!-- SOCLE-PROVENANCE: socle : 047d528c du 2026-10-23 -->
-> **Socle généré** — tout ce qui PRÉCÈDE ce bandeau vient du hub de supervision (`047d528c`, 2026-10-23) et sera **réécrit** à la prochaine propagation.
+<!-- SOCLE-PROVENANCE: socle : be9ead40 du 2026-12-15 -->
+> **Socle généré** — tout ce qui PRÉCÈDE ce bandeau vient du hub de supervision (`be9ead40`, 2026-12-15) et sera **réécrit** à la prochaine propagation.
 > Le chapitre « Portée sur ce projet » placé après ce bandeau, lui, n'est jamais réécrit : c'est le travail local.
 

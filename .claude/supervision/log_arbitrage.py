@@ -189,6 +189,89 @@ def _sha_resolu(sha: str, depots):
     return None
 
 
+# --- AVANT/APRES PREENREGISTRES (story 30.4, arbitrage hub:etude-boucles-retroaction) ----
+# Etude du 2026-12-02 (C:/tmp/etude-boucles/rapport.md § 4.3) : sur 6 arbitrages APPLIQUE
+# visant un agent, 0 portait un avant et un apres mesures ; une seule entree preenregistrait
+# un indicateur (« 20 runs »), jamais calcule. Une entree APPLIQUE dont la cible est
+# `<projet>:<subagent_type connu>` porte donc ces cinq champs, sinon elle est refusee.
+# Comme la preuve : controle au point d'ECRITURE seulement, jamais retroactif.
+# (option CLI, cle JSON) ; `--valeur-apres` reste optionnel (mesure apres, plus tard).
+CHAMPS_AVANT_APRES = (
+    ("indicateur", "indicateur"),
+    ("commande", "commande"),
+    ("valeur-avant", "valeur_avant"),
+    ("fenetre", "fenetre"),
+    ("date-revue", "date_revue"),
+)
+DATE_REVUE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _agents_connus():
+    """Sub-agent names of this repository, or None when they cannot be read. Single source:
+    `write_diagnostic.agents_du_depot` (story 30.3, the `.claude/agents/*.md` files), loaded
+    by path at call time: write_diagnostic imports THIS module at its top, so a module-level
+    import here would be circular."""
+    import importlib.util
+    chemin = os.path.join(os.path.dirname(os.path.abspath(__file__)), "write_diagnostic.py")
+    try:
+        spec = importlib.util.spec_from_file_location("write_diagnostic_log_arbitrage", chemin)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.agents_du_depot()
+    except Exception:  # noqa: BLE001 - said on stderr by the caller, never silent
+        return None
+
+
+def _date_lisible(texte: str) -> bool:
+    if not DATE_REVUE_RE.match(texte or ""):
+        return False
+    try:
+        dt.date.fromisoformat(texte)
+    except ValueError:
+        return False
+    return True
+
+
+def agent_vise(cible: str, agents) -> str:
+    """The agent a cible aims at when it is `<projet>:<subagent_type connu>` (AC30.4.1):
+    a non-empty project part, one colon, then exactly a known agent name (case-insensitive).
+    `hub:conducteur-story` -> 'conducteur-story'; `hub:conducteur-story-verdict`, a bare
+    `conducteur-story` or `hub:etude-x` -> ''."""
+    projet, sep, reste = (cible or "").partition(":")
+    if not sep or not projet.strip():
+        return ""
+    nom = reste.strip().lower()
+    return next((a for a in agents or () if a.lower() == nom), "")
+
+
+def _refus_avant_apres(cible: str, decision: str, avant_apres: dict) -> str:
+    """AC30.4.1: the refusal message of an APPLIQUE entry aimed at an agent that lacks one of
+    the five fields (or carries an unreadable date_revue), else ''. The message NAMES every
+    missing field. A REFUSE entry or a cible that is not an agent never needs them."""
+    if not _exige_preuve(decision):
+        return ""
+    agents = _agents_connus()
+    if agents is None:
+        print("log_arbitrage : AVERTISSEMENT — liste des sous-agents illisible "
+              "(write_diagnostic.py ne se charge pas) : controle avant/apres de la "
+              "story 30.4 non applique a cette entree.", file=sys.stderr)
+    agent = agent_vise(cible, agents)
+    if not agent:
+        return ""
+    manquants = [cle for cle, v in avant_apres.items() if not v]
+    if avant_apres.get("date_revue") and not _date_lisible(avant_apres["date_revue"]):
+        manquants.append("date_revue")
+    if manquants:  # MUTANT-30.4.1
+        return (f"log_arbitrage : REFUS — arbitrage APPLIQUE visant l'agent « {agent} » "
+                f"sans le(s) champ(s) {manquants} (date_revue au format AAAA-MM-JJ). "
+                "Story 30.4 : un changement d'agent porte son avant et son apres "
+                "preenregistres (indicateur, commande, valeur_avant, fenetre, "
+                "date_revue) ; 0 arbitrage sur 6 en portait (etude du 2026-12-02). "
+                "Relancer avec --indicateur \"...\" --commande \"...\" --valeur-avant "
+                "\"...\" --fenetre \"...\" --date-revue AAAA-MM-JJ.")
+    return ""
+
+
 def _scan_script() -> str:
     """Le scanner de CE depot — meme choix a l'execution que refuser_arbitrage.py :
     `scripts/scan_projets.py` n'existe qu'au hub, le kit part chez les cibles."""
@@ -326,6 +409,12 @@ def main(argv=None) -> int:
                       "e68e7a2 »), ou relancer avec --sans-commit \"<motif>\" si "
                       "l'application ne correspond a aucun commit.", file=sys.stderr)
             return 1
+    avant_apres = {cle: (a.get(opt) or a.get(cle) or "").strip()
+                   for opt, cle in CHAMPS_AVANT_APRES}
+    refus = _refus_avant_apres(cible, decision, avant_apres)
+    if refus:
+        print(refus, file=sys.stderr)
+        return 1
     if _decision_contradictoire(decision):
         print("log_arbitrage : REFUS — cette decision commence par REFUSE et contient "
               "ACCEPT. C'est le bug de 2026-09-17 (4 entrees ecrites ainsi, faute "
@@ -377,6 +466,12 @@ def main(argv=None) -> int:
         entree["preuve_application"] = preuve
     if sans_commit:
         entree["sans_commit"] = sans_commit
+    for cle, valeur in avant_apres.items():
+        if valeur:
+            entree[cle] = valeur
+    valeur_apres = (a.get("valeur-apres") or a.get("valeur_apres") or "").strip()
+    if valeur_apres:
+        entree["valeur_apres"] = valeur_apres
     data["arbitrages"].append(entree)
     tmp = ARBITRAGES_PATH + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:

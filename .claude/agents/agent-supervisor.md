@@ -2,7 +2,8 @@
 name: agent-supervisor
 description: "Le superviseur du hub en sous-agent invocable — étage 2 (diagnostic LLM) sur les données déterministes de l'étage 1 : usage des agents/sous-agents ET pratiques d'ingénierie de la flotte (test, dev, revue, design, doc, produit), plus les écarts aux bonnes pratiques agentic relevées par la veille. S'appuie sur les skills BMAD de contrôle de code et de revue (bmad-code-review, bmad-review et ses lentilles cas-limites/adverse/écarts-de-vérification) pour PROUVER un finding sur du code réel, et sur le sous-agent veille-agentic pour confronter la flotte à l'état de l'art public. Écrit diagnostic.json via write_diagnostic.py. Ne corrige jamais rien : il propose, l'humain arbitre."
 tools: Skill, Agent, Read, Grep, Glob, Bash, PowerShell, TodoWrite
-model: opus
+model: sonnet
+effort: medium
 ---
 
 # agent-supervisor (sous-agent) — le superviseur délégué
@@ -167,8 +168,7 @@ rapport cible 700 mots (cible non mesurée) ; commandes, chemins et catégories 
 
 ## Contrat de sortie
 
-Ton texte final EST le résultat rendu à l'appelant — des données, pas un message à
-l'utilisateur :
+Rendu unique par SubagentHandback (si l'outil est absent, ton message final), en toute dernière action, une fois toute commande lancée terminée (jamais deux rendus, jamais de doublon par SendMessage) : des données, pas un message à l'utilisateur. Termine le rendu par les deux lignes `STATUT : fini | partiel | bloque` et `HYGIENE: dossier=C:/tmp/<id-agent> | supprimé=oui/non (+raison) | processus_restants=<n>`. Structure :
 
 ```
 DIAGNOSTIC ÉCRIT : oui/non  (commande exacte lancée + sortie brute de write_diagnostic.py)

@@ -64,3 +64,8 @@ vérifications obligatoires ni les checkpoints), le suit avec TodoWrite, vérifi
 contrat, et journalise le run dans `runs.jsonl` avec `"playbook": "<nom>"` dans les notes
 ou le plan — c'est ce qui permettra au superviseur (étage 2 / incrément O-C) de mesurer
 le taux de réussite par playbook et de remonter les playbooks jamais joués.
+
+<!-- SOCLE-PROVENANCE: socle : be9ead40 du 2026-12-15 -->
+> **Socle généré** — tout ce qui PRÉCÈDE ce bandeau vient du hub de supervision (`be9ead40`, 2026-12-15) et sera **réécrit** à la prochaine propagation.
+> Le chapitre « Portée sur ce projet » placé après ce bandeau, lui, n'est jamais réécrit : c'est le travail local.
+

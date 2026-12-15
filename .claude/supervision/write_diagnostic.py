@@ -5,6 +5,8 @@ garantit le schéma que `scan_transcripts.py` consomme (fusion wiki + routing-hi
 
 Usage : py .claude/supervision/write_diagnostic.py '<json>'   (ou JSON sur stdin)
         py .claude/supervision/write_diagnostic.py --fusionner '<json>'
+        py .claude/supervision/write_diagnostic.py --etat   (lecture seule : total, echues,
+          par cible ; code 1 si total > MAX_FINDINGS)
   Mode par défaut — REGISTRE À ÉTAT (repris de VSCode2 le 2026-09-12, finding
     `flotte:write-diagnostic-du-hub-ecrase-les-findings-non-arbitres`) : avant d'écrire,
     les constats du diagnostic précédent que personne n'a tranchés sont REPORTÉS dans le
@@ -64,9 +66,21 @@ Schéma attendu : {"findings": [{"categorie", "titre", "preuve", ...}]}
     PREMIÈRE vue du constat. Un constat reconduit la conserve — c'est ce qui distingue
     « vu hier et toujours pas tranché » de « trouvé aujourd'hui », et ce qui date la
     fenêtre d'arbitrage (cf. `_ferme`).
+  - perimetre (str non vide) : REQUIS pour un constat écrit dans cette passe qui VISE un
+    sous-agent du dépôt (story 30.3, AC30.3.3) — un segment de sa `cible` (séparateurs
+    `: , ; / \\ |` et blancs) égal au nom d'un fichier `.claude/agents/<nom>.md`, ou à
+    ce nom de fichier (`agents_vises`). Avant : 5 constats sur 105 le portaient (étude
+    du 2026-12-02). Aucun vocabulaire fermé n'est imposé ; les valeurs déjà écrites
+    sont « flotte » et « dispositif ».
+  Passe sans constat (`{"findings": [], "rien_a_signaler": "<preuve mesurée>"}`) : une
+  `cible` optionnelle (ex. le nom d'un sous-agent) date AUSSI la passe pour elle, dans
+  `passes_par_cible` (`{cible: {"date", "preuve"}}`, dernière passe par cible). Ce
+  registre est REPORTÉ par chaque écriture, tous modes confondus : `point_du_jour.py` y
+  lit la cadence par agent (story 30.3, AC30.3.2).
 
 `generated` est posé par ce script (horodatage courant). Gitignoré — donnée machine.
-Env (tests) : AGENT_SUPERVISION_DIAGNOSTIC, AGENT_SUPERVISION_ARBITRAGES.
+Env (tests) : AGENT_SUPERVISION_DIAGNOSTIC, AGENT_SUPERVISION_ARBITRAGES,
+AGENT_SUPERVISION_AGENTS (dossier des sous-agents, défaut `.claude/agents`).
 Conception : docs/reflexions/conception-agent-supervisor.md (le POURQUOI, repris de
 VSCode2 le 2026-09-02) ; le QUOI operationnel est dans .claude/skills/agent-supervisor/
 SKILL.md. Entre le 2026-08-31 et cette reprise, ce champ a pointe un docs/reflexions qui
@@ -75,6 +89,7 @@ n'existait pas.
 import datetime
 import json
 import os
+import re
 import sys
 
 # `_preuve_mesuree` vit dans log_arbitrage.py (meme dossier, aucun effet de bord a
@@ -90,6 +105,12 @@ DIAGNOSTIC_PATH = os.environ.get("AGENT_SUPERVISION_DIAGNOSTIC") or os.path.join
 ARBITRAGES_PATH = os.environ.get("AGENT_SUPERVISION_ARBITRAGES") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "arbitrages.json"
 )
+# Story 30.3: the repository's sub-agents are the files of .claude/agents/*.md (never a
+# hard-coded list). Read by `agents_du_depot`, also loaded by point_du_jour.py.
+AGENTS_DIR = os.environ.get("AGENT_SUPERVISION_AGENTS") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "agents"
+)
+_SEPARATEURS_CIBLE = re.compile(r"[\s:,;/\\|]+")
 CATEGORIES = (
     # Volet 1 — usage des agents
     "ko-repete", "inefficacite", "agent-mort", "interaction",
@@ -138,6 +159,60 @@ STATUTS_PREUVE = ("mesure", "a_verifier", "hypothese")
 # chaque semaine — un rappel qu'on apprend a ignorer, motif deja paye
 # (SEUIL_DERIVE_BLOQUANTE_JOURS dans point_du_jour.py).
 SEUIL_ECHEANCE_FINDING_JOURS = 14
+
+
+def agents_du_depot(dossier=None) -> list:
+    """Sub-agent names of the repository: the `<name>.md` files of `.claude/agents/`
+    (story 30.3), sorted. Missing or unreadable folder -> [] (nothing is aimed at)."""
+    dossier = dossier or AGENTS_DIR
+    try:
+        noms = os.listdir(dossier)
+    except OSError:
+        return []
+    return sorted(n[:-3] for n in noms
+                  if n.lower().endswith(".md") and len(n) > 3
+                  and os.path.isfile(os.path.join(dossier, n)))
+
+
+def agents_vises(cible, agents) -> list:
+    """Agents a finding's `cible` aims at (story 30.3): a segment of the cible, split on
+    `: , ; / \\ |` and blanks, equal to the agent name or to its file name `<name>.md`,
+    case-insensitive. `conducteur-story:verdict-hors-contrat-n0` and
+    `.claude/agents/utilisateur-produit.md:x` aim at their agent; `hub:bmad-revue-x` does
+    not (the convention puts the agent in its own segment)."""
+    segments = {s.lower() for s in _SEPARATEURS_CIBLE.split(str(cible or "")) if s}
+    if not segments:
+        return []
+    return [a for a in agents
+            if a.lower() in segments or (a.lower() + ".md") in segments]
+
+
+def _controle_perimetre(i: int, finding: dict, agents: list) -> str:
+    """AC30.3.3: refusal message when a finding aimed at a sub-agent has no `perimetre`
+    (non-empty string), else ''. The message NAMES the missing field."""
+    vises = agents_vises(finding.get("cible"), agents)
+    perimetre = finding.get("perimetre")
+    if not vises or (isinstance(perimetre, str) and perimetre.strip()):
+        return ""
+    return (f"write_diagnostic : finding #{i} vise le sous-agent {', '.join(vises)} sans "
+            "champ perimetre (champ manquant : perimetre, chaine non vide -- story 30.3 : "
+            "chaque constat visant un agent porte son perimetre, ex. \"perimetre\": "
+            "\"dispositif\")")
+
+
+def _passes_precedentes() -> dict:
+    """`passes_par_cible` of the previous diagnostic (story 30.3), carried over by every
+    write. Absent, unreadable or malformed -> {} (only well-formed entries are kept)."""
+    try:
+        with open(DIAGNOSTIC_PATH, encoding="utf-8") as fh:
+            brut = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    passes = brut.get("passes_par_cible") if isinstance(brut, dict) else None
+    if not isinstance(passes, dict):
+        return {}
+    return {c: v for c, v in passes.items()
+            if isinstance(c, str) and c.strip() and isinstance(v, dict)}
 
 
 def _identite(finding: dict) -> tuple:
@@ -283,11 +358,58 @@ def _precedent() -> tuple:
             str(precedent.get("generated") or "")[:10], "")
 
 
+def _etat() -> int:
+    """`--etat` : etat du registre, LECTURE SEULE (lot P1, 2026-10-30). N'ecrit rien, ne lance
+    pas le scan. Sortie 1 si le total depasse MAX_FINDINGS, sinon 0."""
+    anciens, illisible = [], ""
+    try:
+        with open(DIAGNOSTIC_PATH, encoding="utf-8") as fh:
+            brut = json.load(fh)
+        liste = brut.get("findings") if isinstance(brut, dict) else None
+        if isinstance(liste, list):
+            anciens = [f for f in liste if isinstance(f, dict)]
+        else:
+            illisible = "structure inattendue, pas de liste 'findings'"
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as exc:
+        illisible = str(exc)
+    aujourdhui = datetime.date.today()
+    echues = inconnues = 0
+    par_cible = {}
+    for f in anciens:
+        ech = f.get("echeance")
+        try:
+            if not isinstance(ech, str):
+                raise ValueError
+            if datetime.date.fromisoformat(ech.strip()[:10]) < aujourdhui:
+                echues += 1
+        except ValueError:
+            inconnues += 1
+        c = f.get("cible")
+        c = str(c) if isinstance(c, (str, int, float)) and str(c).strip() else "(sans cible)"
+        par_cible[c] = par_cible.get(c, 0) + 1
+    total = len(anciens)
+    if illisible:
+        print(f"diagnostic illisible ({illisible}) : compte a 0")
+    print(f"total : {total}")
+    print(f"echues : {echues}")
+    print(f"inconnues : {inconnues}")
+    for c, n in sorted(par_cible.items(), key=lambda kv: (-kv[1], kv[0])):
+        print(f"cible {c} : {n}")
+    if total > MAX_FINDINGS:
+        print(f"plafond depasse : {total} > {MAX_FINDINGS}")
+        return 1
+    return 0
+
+
 def main(argv) -> int:
     # Console Windows en cp1252 : le JSON arrive/repart toujours en UTF-8.
     for stream in (sys.stdin, sys.stdout):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8")
+    if "--etat" in argv:
+        return _etat()
     fusionner = "--fusionner" in argv
     positionnels = [a for a in argv if a != "--fusionner"]
     raw = positionnels[0] if positionnels else sys.stdin.read()
@@ -315,6 +437,14 @@ def main(argv) -> int:
         maintenant = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
         out = {"generated": maintenant, "findings": anciens,
                "passe_sans_constat": {"date": maintenant, "preuve": rien}}
+        # Story 30.3 (AC30.3.2): a pass without finding ON A TARGET (e.g. a sub-agent)
+        # dates that target's cadence too; the per-target register is carried over.
+        passes = _passes_precedentes()
+        cible_passe = diag.get("cible")
+        if isinstance(cible_passe, str) and cible_passe.strip():
+            passes[cible_passe.strip()] = {"date": maintenant, "preuve": rien}
+        if passes:
+            out["passes_par_cible"] = passes
         tmp = DIAGNOSTIC_PATH + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(out, fh, ensure_ascii=False, indent=2)
@@ -333,6 +463,7 @@ def main(argv) -> int:
         print(f"write_diagnostic : {len(findings)} constats, maximum {MAX_FINDINGS} "
               "(prioriser avant d'ecrire : un rapport que personne ne lit ne sert a rien)")
         return 1
+    agents = agents_du_depot()  # story 30.3: read once, for the perimetre check below
     for i, f in enumerate(findings):
         if not isinstance(f, dict):
             print(f"write_diagnostic : finding #{i} n'est pas un objet")
@@ -371,6 +502,12 @@ def main(argv) -> int:
             print(f"write_diagnostic : finding #{i} sans cible "
                   "(un constat sans cible non vide reste invisible pour point_du_jour.py, "
                   "et aucun arbitrage ne peut le fermer)")
+            return 1
+        # Story 30.3 (AC30.3.3): a finding written in this pass that aims at a sub-agent
+        # carries its perimetre. Reported findings are never re-checked (cf. preuve).
+        refus = _controle_perimetre(i, f, agents)  # MUTANT: replace by `refus = ""`
+        if refus:
+            print(refus)
             return 1
         if f["categorie"] not in CATEGORIES:
             print(f"write_diagnostic : finding #{i} categorie invalide "
@@ -477,6 +614,11 @@ def main(argv) -> int:
         "generated": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "findings": findings + reportes,
     }
+    # Story 30.3: the per-target passes register survives a write with findings (else the
+    # next finding on one agent would erase the cadence of all the others).
+    passes = _passes_precedentes()
+    if passes:
+        out["passes_par_cible"] = passes
     # Ecriture atomique (meme motif que canon/log_run.solder) : un "w" direct laisse
     # un diagnostic.json tronque si l'ecriture est interrompue — et un diagnostic
     # tronque est precisement ce qui empeche de REPORTER quoi que ce soit au tour

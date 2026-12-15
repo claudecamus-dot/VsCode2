@@ -49,11 +49,12 @@ quoted; `git show --stat <sha>` lists only the files above; {{quality_criteria}}
 
 REPORT TO FILE: write your FULL report to `C:/tmp/<id-agent>/rapport.md` and return to the
 caller at most ~8 lines: verdict/STATUT, COMMIT, test counts, blocking points, the path of
-rapport.md. rapport.md is the one exception to `supprimé`: keep it.
+rapport.md (rendered report ≤ 1 000 tokens, detail in `rapport.md`). rapport.md is the one exception to `supprimé`: keep it.
 
 Output ≤ {{token_budget}} tokens, ending with exactly:
 STATUT : fini | partiel | bloque
 COMMIT : <sha> | aucun
-FAITS INFIRMÉS : <which, with proof> | aucun
+FAITS DU BRIEF INFIRMÉS : <which, with proof> | aucun
 INFORMATION INSUFFISANTE : <what> | aucune
 NON FERMÉ : <what remains> | rien
+HYGIENE: dossier=C:/tmp/<id-agent> | supprimé=oui/non (+raison) | processus_restants=<n>

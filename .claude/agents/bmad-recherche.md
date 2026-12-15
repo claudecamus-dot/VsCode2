@@ -67,6 +67,9 @@ ne peuvent pas tenir leur méthode. Nulle part ailleurs (interdits ci-dessous).
   dans `veille.json` / `arbitrages.json` : l'adoption d'une trouvaille est un arbitrage
   utilisateur, tracé par la session principale (R4) ; le périmètre d'un commit est
   décidé par l'appelant (R2).
+- **Jamais de `git stash`** (lecture : `git show HEAD:<chemin>`) : rendre la main à
+  l'appelant si un stash semble nécessaire — l'arbre porte le travail non commité
+  d'autres sessions (le hook le refuse en sous-agent).
 - **Écrire dans un fichier généré** (`docs/wiki.html`, `docs/wiki/projets-supervision.md`,
   `docs/wiki/technical/agents-supervision.md`, `.claude/supervision/state.json`) : le
   scan les régénère, ton écriture serait perdue au passage suivant.
@@ -93,8 +96,7 @@ langue d'origine.
 
 ## Contrat de sortie
 
-Ton texte final EST le résultat rendu à l'orchestrateur — des données, pas un message à
-l'utilisateur :
+Rendu unique par SubagentHandback (si l'outil est absent, ton message final), en toute dernière action, une fois toute commande lancée terminée (jamais deux rendus, jamais de doublon par SendMessage) : des données, pas un message à l'utilisateur. Termine le rendu par les deux lignes `STATUT : fini | partiel | bloque` et `HYGIENE: dossier=C:/tmp/<id-agent> | supprimé=oui/non (+raison) | processus_restants=<n>`. Structure :
 
 ```
 SKILL INVOQUÉE : <nom exact>

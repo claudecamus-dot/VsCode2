@@ -12,6 +12,7 @@ toute erreur se tait, code de sortie 0. N'ecrit jamais rien.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -48,23 +49,19 @@ def message(racine: str):
 
 
 def main() -> int:
-    try:
+    with contextlib.suppress(Exception):  # noqa: BLE001 - fail-open
         ligne = message(ROOT)
         if ligne:
             print(ligne)
-    except Exception:  # noqa: BLE001 - fail-open
-        pass
     return 0
 
 
 def _armer_chien_de_garde():
     """Bounded lifetime (< a 30 s SessionStart timeout); no-op when the helper is absent."""
-    try:
+    with contextlib.suppress(Exception):  # noqa: BLE001
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        from _stdin_borne import armer_chien_de_garde
+        from _stdin_borne import armer_chien_de_garde  # noqa: PLC0415 - fail-open, optional
         armer_chien_de_garde(25.0, 0)
-    except Exception:  # noqa: BLE001
-        pass
 
 
 if __name__ == "__main__":

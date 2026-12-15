@@ -34,6 +34,20 @@ projets, leurs besoins réels et leurs manques du moment. Les thèmes durables d
   design de decks.
 - **Pratiques d'équipe agentic** : rules/playbooks versionnés, mémoire projet, garde-fous
   (hooks destructifs, revues adversariales).
+- **Efficacité des stories** : métriques de flux et taille des stories, délai de la
+  première trace à la fusion, reprises après livraison.
+- **Pratiques de dev** : DORA et SPACE, études d'efficacité de la revue de code
+  (DORA est déjà tenu au référentiel, `docs/wiki/technical/criteres-pratiques.md`).
+- **Pratiques de test** : test par mutation, tests instables, sélection des tests par
+  impact (pyramide de tests et ISO 25010 déjà tenus au même référentiel).
+
+Chaque trouvaille porte un **domaine** pris dans un vocabulaire fermé, passé par
+`--domaine agentic|stories|dev|test` à `ajouter_trouvaille.py` : `agentic` pour les
+quatre premiers thèmes, `stories`, `dev` ou `test` pour les trois derniers (story 28.50 ;
+une valeur hors vocabulaire est refusée). Les sources de ces trois thèmes sont souvent des
+études : chaque trouvaille y porte son niveau de revue par les pairs (`revue_par_pairs`,
+`--revue-par-pairs oui|non|inconnu`). Un `papier` qui porte un domaine, `agentic` compris
+(décision utilisateur du 2026-11-30), est refusé par le script sans ce champ.
 
 ### 2. Explorer (WebSearch / WebFetch — public uniquement)
 

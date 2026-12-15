@@ -10,6 +10,10 @@ les critères qui la composent, ce qui a été trouvé, et ce qu'il faudrait fai
 | `detection_generique.py` | lit le dépôt (fichiers suivis, historique git) et dit, critère par critère, ce qu'il a trouvé ; ne calcule aucune note |
 | `evaluation_agentic.py` | transforme ces constats en notes |
 | `evaluation_page.py` | écrit la page `docs/evaluation-agentic.html` (CSS et JavaScript en ligne, aucune ressource externe) |
+| `collecteur.py` | produit le rapport d'une machine (note globale seule) à renvoyer au hub |
+| `valider_rapport_evaluation.py` | vérifie un rapport contre son schéma (le collecteur l'appelle avant d'écrire) |
+| `evaluer_constats.py` | mesure la part de constats faux ou périmés sur un jeu de référence JSONL (`--jeu <fichier>`) ; sans jeu, rien à mesurer |
+| `ajouter_cas.py` | seul écrivain du jeu de référence : valide un cas puis l'ajoute sans doublon |
 | `README.md` | ce fichier |
 
 ## Lancer
@@ -25,6 +29,14 @@ dépôt qui contient `.claude/`) et `--sortie <fichier.html>` (par défaut
 git complet ; un clone partiel ou un dossier sans `.git` rend plusieurs critères « non
 mesuré » (voir plus bas).
 
+## Collecter le rapport d'une machine
+
+```
+py .claude/evaluation/collecteur.py --racine <dépôt> --sortie rapport.json
+```
+
+Le collecteur tourne sur la machine qui porte le dépôt, sans accès au hub ni au réseau, et écrit un rapport JSON qui ne contient que l'en-tête (version du détecteur, date de mesure, nom de la machine), le nom du dossier du dépôt et la note globale : aucun critère, aucun chemin, aucune adresse. Copiez ce fichier vers le hub. Options : `--machine` et `--depot` remplacent le nom d'hôte et le nom du dossier. Prérequis vérifiés d'abord : Python 3.11 ou plus et `git` dans le PATH (sinon arrêt avec un message qui nomme ce qui manque). Sans `.git`, avec un `.git` que git ne sait pas lire, ou sur un clone partiel, les critères fondés sur l'historique sortent « non mesuré », jamais une note ; un critère qui ajoute des signaux d'historique (étiquettes, annulations, co-signatures, recettes) ne garde que ses signaux trouvés dans les fichiers. Codes de sortie : 0 rapport écrit, 1 rapport refusé par le schéma, 2 prérequis ou usage (dont un dossier de sortie absent), 3 écriture impossible. La note ne lit pas les données du hub (journaux, arbitrages, verrou sécurité) : c'est la part détecteur.
+
 La page a trois onglets :
 
 - **Résultats** — la note globale, puis les deux référentiels côte à côte : pour chaque
@@ -36,6 +48,36 @@ La page a trois onglets :
 
 Sans JavaScript, les onglets disparaissent et la page devient une page longue lisible ;
 les liens vers un critère restent valides.
+
+## Consigne pour la machine distante
+
+Une page pour la personne qui lance la mesure sur une machine cible (portable ou serveur),
+sans aide du hub. Le rapport revient par un **fichier copié à la main**, comme pour la 18.1.
+
+1. **Prérequis** : Python 3.11 ou plus, et `git` dans le PATH. Sans git, le collecteur
+   s'arrête (code 2) avec un message qui nomme git et dit quoi installer
+   (Windows : `winget install Git.Git` ; Linux : `sudo apt install git` ou `sudo dnf install git`).
+2. **Lancer** depuis le dépôt qui porte `.claude/evaluation/` — le dépôt doit être un clone
+   complet (sinon les critères d'historique sortent « non mesuré ») :
+   - Windows (portable) : `py .claude/evaluation/collecteur.py --racine <dépôt> --sortie rapport.json`
+   - Linux (serveur) : `python3 .claude/evaluation/collecteur.py --racine <dépôt> --sortie rapport.json`
+
+   Succès : la ligne `rapport écrit : rapport.json (note globale : …)` et le code 0.
+   Échec : 1 rapport refusé par le schéma, 2 prérequis ou usage, 3 écriture impossible ;
+   le message dit quoi corriger, relancer ensuite.
+3. **Signer** avec la clé ed25519 dédiée (décision du 2026-11-18) :
+   `ssh-keygen -Y sign -f <clé privée> -n rapport-evaluation@hub rapport.json`, qui écrit
+   `rapport.json.sig` à côté.
+4. **Copier** `rapport.json` et `rapport.json.sig` vers le hub par le canal convenu
+   (copie de fichier manuelle). Le hub les vérifie avec `scripts/verifier_rapport.py`.
+
+**Ce qui sort de la machine** : uniquement `rapport.json` (version du détecteur, date de
+mesure, nom de la machine, nom du dossier du dépôt, note globale) et sa signature
+`rapport.json.sig`. Ouvrez le fichier avant de l'envoyer : il est lisible.
+
+**Ce qui n'en sort jamais** : le code source, aucun chemin ni adresse, aucun détail par
+critère, l'historique git (messages, auteurs, contenus), les secrets et la clé privée.
+Le collecteur ne fait aucun accès réseau.
 
 ## Les deux référentiels (23 critères)
 

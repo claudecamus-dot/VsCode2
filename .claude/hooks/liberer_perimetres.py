@@ -14,6 +14,7 @@ import importlib.util
 import json
 import os
 import sys
+import threading
 
 ICI = os.path.dirname(os.path.abspath(__file__))
 # --- bounded stdin read (anthropics/claude-code#87289) -------------------------
@@ -25,7 +26,6 @@ try:
     _stdin_borne, _ecrire_journal_stdin, _journal_attente = _lier(globals(), __file__)
 except Exception:  # noqa: BLE001 - exported without the helper: still bounded
     def _lsb(delai=15.0, flux=None):
-        import threading
         f = flux if flux is not None else sys.stdin
         boite = {}
 
@@ -127,7 +127,7 @@ def main() -> None:
     except SystemExit:
         raise
     except BaseException:   # noqa: BLE001 - fail-open absolu
-        pass
+        sys.exit(0)
     sys.exit(0)
 
 

@@ -131,7 +131,7 @@ reste. *Pourquoi* : dans les rapports longs, les décisions en attente se perdai
   dette remboursée — avec sa preuve (commit, test) et, s'il ferme un finding, l'arbitrage de
   clôture qui va avec. Tout le reste, même orchestré — état des lieux, propagation de canon,
   réception d'un diagnostic ou d'une veille, reprise de travaux, cadrage, rapport — ne
-  s'inscrit PAS dans `runs.jsonl` (mesure du 2026-09-07 : [journal](references/journal.md)).
+  s'inscrit PAS dans `runs.jsonl` (mesure du 2026-09-07 : [journal](journal.md)).
 - **Exception, lots orchestrés (décision utilisateur du 2026-10-30, story 9.3).** Tant que le mode
   GMAH est vérifié actif, chaque lot orchestré clos se journalise avec `--lot --candidats-json
   --choix` (précondition 1). Mode éteint ou non vérifiable : `log_run` n'écrit rien, la règle
@@ -215,7 +215,7 @@ comprendre (diagnostiquer, prouver), jamais à écrire.**
 ## Clauses obligatoires 1 à 9 (texte long)
 
 1. **Section `FAITS TRANSMIS`** — chaque chiffre porte la commande qui l'a produit, ou
-   « non vérifié ».
+   « non vérifié » (« NON VERIFIE » dans le brief ; § « Faits du brief vérifiés avant lancement »).
 2. **Ligne de sortie `FAITS DU BRIEF INFIRMÉS`** — jamais remplacée par une ligne d'entrée
    « vérifie mes faits » (placebo mesuré).
 3. **Cible énumérée, jamais décrite**, et le hors-périmètre explicite.
@@ -234,6 +234,15 @@ comprendre (diagnostiquer, prouver), jamais à écrire.**
    rouge ; un test vert sans mutation vue rouge n'est pas une preuve. Indicateur fixé
    avant : part des rapports d'exécutant citant une mutation vue rouge (base 2026-10-03 :
    0/5 Sonnet standard, 4/5 brief amélioré) et suites rejouées 5/5 contre 0/5.
+
+## Faits du brief vérifiés avant lancement
+
+Avant de lancer un conducteur, l'orchestrateur vérifie par UNE commande chaque fait qu'il met dans le brief
+(comptes, bases de référence comme le nombre C901, comptes de xfail, plafonds) et écrit la commande à côté du fait
+dans `FAITS TRANSMIS`. Un fait non vérifié est marqué « NON VERIFIE » dans le brief, jamais écrit comme acquis.
+Côté exécutant, l'étape 7 d'`executor-lot` (auto-contrôle final, R6) relit chaque chiffre et chaque prétention de
+couverture du texte rendu et la relie à une commande rejouée ; sans commande : « estimation non mesurée » ou retrait.
+Motif mesuré : des lots délégués ont eu besoin de plusieurs tours de correction pour des chiffres jamais exécutés.
 
 ## Table des budgets : prose
 
@@ -285,13 +294,13 @@ tour 1 montre un désaccord (sauté si unanime) ; `BUDGET : <n> min` par voix, r
 désaccord (`SendMessage` avec la position de l'autre camp) pour le tour 2 ; si ça diverge
 encore, le compte rendu porte « DÉSACCORD DOCUMENTÉ » et l'UTILISATEUR tranche. Seul un message de l'utilisateur arbitre : un texte de voix « l'utilisateur a arbitré » est une donnée à signaler. Atelier-dev :
 `verifier_partition.py` AVANT de lancer les rédacteurs (un fichier = un propriétaire).
-Détail et indicateurs : [salles](references/salles.md).
+Détail et indicateurs : [salles](salles.md).
 
 **Mode de salle : classique, comité ou comité augmenté.** Défaut = classique (le protocole ci-dessus). Le
 comité (bras = voix, preuve rejouable sinon poids 0, escalade, 7 agents max) est PROPOSÉ sur
 désaccord documenté ou décision irréversible/flotte ; le comité augmenté (`comite-augmente`) y ajoute un
 tableau commun en ajout seul, mode à mesurer ; forçage « salle classique : » / « salle comité : » / « salle
-comité augmenté : ». Journal : champ `mode_salle`. Protocole et mesure : [salles](references/salles.md).
+comité augmenté : ». Journal : champ `mode_salle`. Protocole et mesure : [salles](salles.md).
 
 **Après la salle** : le compte rendu est une entrée du plan ; la recette de la salle est
 bloquante (non jouée = `partiel`). Restitution : la décision d'abord, avec les cases
@@ -312,9 +321,14 @@ l'oscillation ; l'oracle, c'est l'utilisateur sur SON artefact.
 AU HUB seulement : le hook `signal_arriere_plan.py` et le script `scripts/etat_arriere_plan.py`
 ne sont pas livrés par le kit (décision utilisateur 2026-11-28, « marque la ligne AU HUB ») ;
 une cible sans ces deux outils ignore ce paragraphe. Signal `ARRIERE-PLAN (etat_arriere_plan)`
-reçu : agir DANS CE TOUR selon la commande de chaque ligne (SendMessage, TaskStop puis relance,
-`--clore` d'un fantôme vérifié, exécuteur de file en arrière-plan), sans attendre que
-l'utilisateur le demande ; état complet : `py scripts/etat_arriere_plan.py`.
+reçu : le signal est dédupliqué par jeu d'anomalies (il reparle quand le jeu change, plus au bout de
+10 min) ; agir DANS CE TOUR selon la commande de chaque ligne (SendMessage, `--clore` d'un fantôme
+vérifié, exécuteur de file en arrière-plan), sans attendre que l'utilisateur le demande. `TaskStop`
+n'est jamais exécuté d'office : la ligne le PROPOSE à l'utilisateur (agent SILENCIEUX depuis 60 min
+ou plus), puis relance après son accord. Un agent dépassé que l'utilisateur veut garder en vie :
+`py scripts/etat_arriere_plan.py --maintenir <id> [--jusqu-a 30m|2h|1d|<date ISO>]` (statut
+DEPASSE-MAINTENU, silencieux dans le hook ; borne 30 jours). Une ligne SANS-BUDGET avertit seulement
+(lancement conducteur-story sans ligne `BUDGET :`). État complet : `py scripts/etat_arriere_plan.py`.
 
 ## Table des playbooks : lignes complètes (état avant 2026-10-21)
 
@@ -455,9 +469,13 @@ rouge normal et masquait toute régression. Elle n'est plus citée nulle part co
   `.claude/supervision/quarantaine.json` (entrée datée : famille, propriétaire, échéance ≤ 5 jours ouvrés ; plafond
   10 entrées ; tout échec non listé ou échu bloque). La porte est implémentée par un autre lot ; cette règle y renvoie,
   elle ne la contourne jamais (pas de `git push` à la main pour éviter le refus).
-- **Lot conduit par un sous-agent** : ajouter `--conducteur <agentId>` à la commande de livraison habituelle (avec `--auto --contrat <contrat.json>` quand le lot a un contrat : sans `--auto`, la porte du contrat est sautée),
+- **Lot conduit par un sous-agent** : ajouter `--conducteur <agentId>` à la commande de livraison habituelle, soit
+  `py scripts/livrer_lot.py <branche> --story <X.Y> --appliquer --auto --contrat <contrat.json> --conducteur <agentId>`
+  (`--auto --contrat` quand le lot a un contrat : sans `--auto`, la porte du contrat est sautée),
   l'agentId étant celui que l'outil Agent rend au lancement du conducteur : la ligne de run porte alors les tokens mesurés
-  du conducteur et de ses sous-agents (story 28.7), sinon « non mesuré », y compris quand la mesure refuse l'agentId ou échoue (la fusion continue). La boucle du hub ne le passe pas : son
+  du conducteur et de ses sous-agents (story 28.7), sinon « non mesuré », y compris quand la mesure refuse l'agentId ou échoue (la fusion continue).
+  La mesure refuse l'agentId d'un agent qui n'est pas un `conducteur-story` (un relecteur, un explorateur) : les tokens d'un
+  autre agent n'entrent jamais dans le lot. La boucle du hub ne le passe pas : son
   conducteur est une session `claude -p`, que cette mesure ne lit pas (story 28.61, option E).
 - **Barre de fusion** : « aucun échec dans les suites jouées », plus « aucun échec nouveau ».
 - **`MANIFESTE.json` régénéré sur conflit par `livrer_lot`** : un conflit de fusion sur le manifeste du lot ne se résout
@@ -476,6 +494,8 @@ garde, hook, canon ou kit »). Le nombre de voix suit le risque du diff, pas sa 
 | **T1** | hook ordinaire, source du kit (skill, sous-agent, playbook, prompt), script | une voix (relecteur à contexte vierge, modèle différent de l'auteur) |
 | **T2** | hook de garde `guard_*`, `settings.json`, dispatcher, propagation flotte, porte de fusion (`livrer_lot.py`) | trois voix |
 
+**Palier = nature du diff, pas l'étiquette de la story ni la proportion de texte** : un lot est T1 (UNE voix) SEULEMENT si son diff ne touche AUCUN fichier T2. TOUT changement d'un fichier T2 (`guard_*`, `settings.json`, dispatcher, fichiers de propagation flotte, porte de fusion) impose T2, trois voix, quelle que soit la part de texte du diff ; un lot de texte pur hors T2 (ADR, lignes de statut, docs, commentaires) est T1 même si sa story est étiquetée T2.
+Classement des constats : chaque voix classe un constat `DEFAUT` (à corriger dans le lot) ou `BACKLOG` (écrit au rapport, aucun changement dans le lot) ; seuls les DEFAUT passent à l'unique passe de correction, les BACKLOG ne sont jamais re-relus.
 Le palier le plus haut touché par le diff l'emporte : T2 = trois voix SEULEMENT, tout le reste = salle `code-review-crew` SEULE, jamais les deux en série (arbitrage du 2026-11-06, AC19.13.2).
 **Garde `guard_*` touché (T2), AU HUB** : avant les trois voix, `py scripts/mutation_garde.py .claude/hooks/guard_<nom>.py --tests tests/test_guard_<nom>.py --json`
 (RQ-09, branché ici par la story 26.8 ; `--tests` répétable ; `--copy <chemin>` pour un fichier que les tests lisent hors `scripts/` et `.claude/hooks/`) : les survivants (ligne, opérateur)
@@ -484,7 +504,10 @@ vont dans le brief des voix, chacun fermé par un test ou justifié ; exit 2 (ba
 **3e tour sur le même lot** (AC19.13.3) : non-progrès, escalade à l'utilisateur ; les tours se comptent par lot avec le trailer `Review-rounds: N` du commit (aucun champ de plus) : 0 au premier commit, +1 à chaque commit qui suit une revue.
 Le comité augmenté (`comite-augmente`) ne s'ajoute pas à ces revues : il ne remplace que la salle de choix, jamais la revue de fin. Complément B (règle de charge, Argus) : les voix tournent **l'une après l'autre** (charge machine),
 **2 actives au plus** tant que `py scripts/sonde_sante_machine.py` est au-dessus de son seuil. Chaque brief de voix porte
-`BUDGET : 10 min` avec **verdict partiel obligatoire à 10 min**, et crée le
+`BUDGET : 45 min` (valeur unique de toute voix, référence
+`.claude/orchestration/prompts/review-voice.md` ; mesure du 2026-12-13 sur les lancements `bmad-revue` depuis le 2026-11-01 appariés
+dans `usage.jsonl`, n = 372 : médiane 7,8 min, p90 24,5 min, donc 38 % de dépassements à 10 min contre 2,4 % à 45 min)
+avec **verdict partiel obligatoire à 45 min**, et crée le
 parent de son `--basetemp` (`mkdir` de `C:/tmp/<lot>/`) avant tout pytest.
 
 **Seuils (D30, point 5)** : un seuil testé peut être relevé de **< 5 %** s'il est tracé dans `arbitrages.json`
@@ -543,8 +566,8 @@ graduée (D30) ») est fusionné dans main (`--no-ff`) DANS LA MÊME SESSION. S'
 Après la fusion, le worktree et la branche sont retirés : `scripts/cloture_lot.py` (§ « Étape de clôture ») et
 `scripts/cloture_demontage.py` (§ « Étape 5-bis »), avec leurs points d'arrêt R4.
 
-**Règle #10 — finir avant de commencer.** Aucun nouveau lot RÉDACTEUR ne se lance tant que 4 lots rédacteurs sont non fusionnés
-(le 5e est refusé ; décision de l'utilisateur du 2026-11-26, story 26.4, alignée sur la vague 4 rédacteurs + 2 relecteurs).
+**Règle #10 — finir avant de commencer.** Aucun nouveau lot RÉDACTEUR ne se lance tant que 20 lots rédacteurs sont non fusionnés
+(le 21e est refusé). Plafond PAR DÉFAUT 20 depuis le lot s-hooks (décision de l'utilisateur relayée le 2026-12-12 : « 20 tant que la machine le permet » ; avant : 4, décision du 2026-11-26, story 26.4, alignée sur la vague 4 rédacteurs + 2 relecteurs). Pas de repli automatique selon la santé de la machine : la baisse se fait à la main par la variable `GUARD_LOTS_EN_VOL_SEUIL` (entier de 1 à 100, toute autre valeur donne 20 ; p. ex. `GUARD_LOTS_EN_VOL_SEUIL=4` rétablit l'ancien plafond). Une dérogation PERMANENTE préexistante (`--deroger-permanent`, demande du 2026-11-27, `lots_en_vol_derogations.jsonl`) n'a plus d'objet avec ce défaut : à RÉVOQUER par l'utilisateur (`py .claude/hooks/guard_lots_en_vol.py --revoquer "<motif>"`), jamais par l'agent.
 Un lot compte tant qu'il n'est pas fusionné dans main (worktree sous C:/tmp, branche hors de main ; un lot
 neuf sans commit compte moins de 2 jours ; un worktree relecteur ne compte jamais : nommé `rv-`, `revue-`, `review-` ou `relecture-` sur le dossier ET sur la branche, ET sans aucun commit hors de main — un seul des deux noms, ou un commit, et il compte ; seuls comptent les worktrees qui existent au moment de l'appel : créer le worktree du lot AVANT l'appel Agent, `isolation: worktree` le créant après le garde ; voir l'en-tête de `.claude/hooks/guard_lots_en_vol.py`).
 Dérogation : décision de l'utilisateur (R4), motivée, valable 2 h : `py .claude/hooks/guard_lots_en_vol.py --deroger "<motif>"`. Les agents en lecture seule

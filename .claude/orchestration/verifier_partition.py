@@ -78,7 +78,7 @@ def _charger(chemin):
 
 
 def _git(wt, *args):
-    r = subprocess.run(["git", "-C", wt, *args], capture_output=True)
+    r = subprocess.run(["git", "-C", wt, *args], capture_output=True, timeout=120)
     if r.returncode != 0:
         raise ValueError(f"git {' '.join(args)} failed in {wt}: "
                          f"{r.stderr.decode('utf-8', 'replace').strip()}")
@@ -167,13 +167,13 @@ def main(argv):
     if len(argv) > 1 and argv[1] == "--diff-reel":
         try:
             return _main_diff(argv)
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
             print(f"invalid: {e}")
             return 2
     try:
         plan = _charger(argv[1])
         d = conflits(plan)
-    except (IndexError, OSError, ValueError) as e:
+    except (IndexError, OSError, ValueError, subprocess.SubprocessError) as e:
         print(f"invalid plan: {e}" if not isinstance(e, IndexError)
               else "usage: verifier_partition.py <plan.json> ({voice: [files]})")
         return 2

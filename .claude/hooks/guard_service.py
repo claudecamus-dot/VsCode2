@@ -15,6 +15,14 @@ commande EST le lanceur (position de commande dans un segment, pas une simple me
 - lancer : uvicorn, gunicorn, flask run, `py|python -m uvicorn|gunicorn|http.server`,
   npm|yarn|pnpm start|dev|serve, serve_wiki.py, serveur-dev.ps1 sans `-StopOnly` ;
 - purger : Stop-Process, taskkill, Get-ProcessusServeur, pkill, kill <pid>.
+  EXCEPTION (2026-11-02, "corrige le garde-fou") : un sous-agent peut arreter le
+  navigateur de TEST qu'il a lance (Chrome headless, profil C:/tmp/vep1/prof, port 9333,
+  reste vivant jusqu'au faucheur SessionStart). Permis seulement si le segment vise UN
+  PID explicite (`taskkill [/F] [/T] /PID <n>`, `Stop-Process -Id <n> [-Force]`,
+  `kill [-9] <n>`) ET que ce PID, resolu a l'execution du hook (Get-CimInstance, delai
+  5 s ; mesure 2026-11-02 sous charge : 4.2-4.6 s, 3 s echouait 2 fois sur 3), est chrome/msedge avec `--user-data-dir` sous C:/tmp. Tout le reste reste
+  refuse : /IM, -Name, pkill, plusieurs PID, PID non resolu (FAIL-CLOSED pour la purge),
+  navigateur hors C:/tmp, PID d'un serveur. Un sous-agent ne purge jamais un SERVEUR.
 `serveur-dev.ps1 -StopOnly` reste permis : c'est l'arrêt scopé au port, le geste qui a
 justement servi à réparer l'incident.
 
@@ -43,8 +51,10 @@ import os
 import re
 import sys
 
-HEREDOC = re.compile(r"<<-?\s*'?\"?(\w+)'?\"?[^\n]*\n.*?\n\1(?=\r?\n|$)", re.S)
-SEPARATEURS = re.compile(r"\s*(?:&&|\|\||;|\||\r?\n)\s*")
+HEREDOC = re.compile(r"<<-?\s*'?\"?(\w+)'?\"?([^\n]*)\n.*?\n\1(?=\r?\n|$)", re.S)
+# A lone `&` (bash background / PowerShell call operator) also starts a command; `&&`,
+# `2>&1`, `>&2`, `&>` do not (HO-1).
+SEPARATEURS = re.compile(r"\s*(?:&&|\|\||;|\||(?<![>&<])&(?![&>])|\r?\n)\s*")
 AFFECTATION = re.compile(r"^[A-Za-z_]\w*=")
 PYTHONS = {"py", "python", "python3", "python.exe", "py.exe"}
 LANCEURS_PS = {"pwsh", "pwsh.exe", "powershell", "powershell.exe", "&", ".", "-file"}
@@ -54,7 +64,8 @@ PURGES = {"stop-process", "taskkill", "pkill", "get-processusserveur"}
 def _strip_heredocs(cmd: str) -> str:
     """Le corps d'un heredoc est une DONNÉE (script, message de commit) : y lire
     « uvicorn » n'est pas lancer uvicorn."""
-    return HEREDOC.sub("<<HEREDOC", cmd)
+    # Only the BODY is data: the rest of the opening line (`<<EOF && cmd`) is kept (HO-2).
+    return HEREDOC.sub(lambda m: "<<HEREDOC" + m.group(2), cmd)
 
 
 def _mot(token: str) -> str:
@@ -64,9 +75,29 @@ def _mot(token: str) -> str:
     return t.lower()
 
 
+_ESPERLUETTE_SEULE = re.compile(r"(?<![>&<])&(?![&>])")
+_MASQUE = "\x00"
+
+
+def _masquer_esperluettes(cmd: str) -> str:
+    """Hide a lone `&` inside a CLOSED quoted string (`git commit -m "fix & npm start"`):
+    it is text, not a separator. An unclosed quote masks nothing (fail-closed)."""
+    sortie, i = [], 0
+    while i < len(cmd):
+        c = cmd[i]
+        fin = cmd.find(c, i + 1) if c in "\"'" else -1
+        if fin == -1:
+            sortie.append(c)
+            i += 1
+            continue
+        sortie.append(_ESPERLUETTE_SEULE.sub(_MASQUE, cmd[i:fin + 1]))
+        i = fin + 1
+    return "".join(sortie)
+
+
 def _segments(cmd: str):
-    for seg in SEPARATEURS.split(cmd):
-        seg = seg.strip().lstrip("(").strip()
+    for seg in SEPARATEURS.split(_masquer_esperluettes(cmd)):
+        seg = seg.replace(_MASQUE, "&").strip().lstrip("(").strip()
         if not seg:
             continue
         mots = seg.split()
@@ -76,9 +107,106 @@ def _segments(cmd: str):
             yield seg, mots
 
 
+NAVIGATEURS = {"chrome.exe", "msedge.exe", "chrome", "msedge"}
+PROFIL_TEST = re.compile(r"--user-data-dir=?\s*\"?c:[\\/]+tmp[\\/]", re.I)
+
+
+DELAI_RESOLVEUR_S = 5
+
+
+def _lancer(cmd, *, delai):
+    """Shared bounded launcher (outputs to temp files, process tree killed on expiry).
+    Absent helper -> ImportError -> unresolved -> refused by the caller (fail-closed)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import _lancement_borne as lb
+    return lb.lancer_borne(cmd, delai=delai)
+
+
+def _resoudre_pid(pid: int):
+    """(image, ligne de commande) du PID, ou None si non resolu. Windows seulement."""
+    try:
+        r = _lancer(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+             f"$p=Get-CimInstance Win32_Process -Filter 'ProcessId={pid:d}';"
+             "if($p){$p.Name;$p.CommandLine}"],
+            delai=DELAI_RESOLVEUR_S)
+        lignes = r.stdout.decode("utf-8", "replace").splitlines()
+        if r.returncode != 0 or len(lignes) < 2:
+            return None
+        return lignes[0].strip(), " ".join(lignes[1:])
+    except Exception:  # noqa: BLE001 - unresolved = refused by the caller
+        return None
+
+
+def navigateur_de_test(pid: int) -> bool:
+    info = _resoudre_pid(pid)
+    if not info:
+        return False
+    image, cmdline = info
+    if image.lower() not in NAVIGATEURS or ".." in cmdline:
+        return False
+    return bool(PROFIL_TEST.search(cmdline))
+
+
+_ENTIER = re.compile(r"[0-9]+")  # ASCII only: isdigit() accepts superscripts
+
+
+def _pid_unique(w0: str, m: list) -> int | None:
+    """Le PID si le segment de purge vise UN PID explicite et rien d'autre."""
+    reste = m[1:]
+    if w0 == "taskkill":
+        autres = [t for t in reste if t not in ("/f", "/t")]
+        if len(autres) == 2 and autres[0] == "/pid" and _ENTIER.fullmatch(autres[1]):
+            return int(autres[1])
+        return None
+    if w0 == "stop-process":
+        autres = [t for t in reste if t != "-force"]
+        if len(autres) == 2 and autres[0] == "-id" and _ENTIER.fullmatch(autres[1]):
+            return int(autres[1])
+        return None
+    if w0 == "kill":
+        autres = [t for t in reste if t not in ("-9", "-15", "-kill", "-term")]
+        if len(autres) == 1 and _ENTIER.fullmatch(autres[0]):
+            return int(autres[0])
+    return None
+
+
+OPTIONS_PS_AVEC_VALEUR = {"-executionpolicy", "-ep", "-windowstyle", "-w", "-workingdirectory",
+                          "-wd", "-version", "-v", "-configurationname", "-configurationfile",
+                          "-inputformat", "-if", "-outputformat", "-of", "-settingsfile",
+                          "-custompipename"}
+OPTIONS_PY_AVEC_VALEUR = {"-x", "-w"}
+
+
+def _sans_options_ps(mots: list) -> list:
+    """Words of a powershell/pwsh invocation after its leading options (HO-1)."""
+    i = 1
+    while i < len(mots) and mots[i].startswith("-"):
+        i += 2 if mots[i].lower() in OPTIONS_PS_AVEC_VALEUR else 1
+    return mots[i:]
+
+
+def _python_sans_options(m: list) -> list:
+    """[w0, then] the interpreter args after its leading options, `-m` kept (HO-1:
+    `py -3 -m uvicorn`)."""
+    i = 1
+    while i < len(m) and m[i].startswith("-") and m[i] != "-m":
+        i += 2 if m[i] in OPTIONS_PY_AVEC_VALEUR else 1
+    return [m[0]] + m[i:]
+
+
 def _motif_segment(seg: str, mots: list) -> str | None:
     m = [_mot(t) for t in mots]
     w0 = m[0]
+    if w0 in LANCEURS_PS and w0 != "-file":
+        interne = mots[1:] if w0 in ("&", ".") else _sans_options_ps(mots)
+        while interne and _mot(interne[0]) in LANCEURS_PS and _mot(interne[0]) != "-file":
+            interne = (interne[1:] if _mot(interne[0]) in ("&", ".")
+                       else _sans_options_ps(interne))  # nested launchers; each pass strips a word
+        if interne and _mot(interne[0]) not in LANCEURS_PS:
+            motif = _motif_segment(" ".join(interne), interne)
+            if motif:
+                return motif
 
     # serveur-dev.ps1 en position de commande (& x.ps1 | pwsh x.ps1 | powershell -File x.ps1 | ./x.ps1)
     for t in m[:4]:
@@ -90,6 +218,7 @@ def _motif_segment(seg: str, mots: list) -> str | None:
             break
 
     if w0 in PYTHONS:
+        m = _python_sans_options(m)
         if len(m) >= 3 and m[1] == "-m":
             if m[2] in ("uvicorn", "gunicorn", "http.server"):
                 return "python -m " + m[2]
@@ -112,10 +241,15 @@ def _motif_segment(seg: str, mots: list) -> str | None:
     if w0.endswith("serve_wiki.py"):
         return "serve_wiki.py"
 
-    if w0 in PURGES:
-        return w0
-    if w0 == "kill" and any(re.fullmatch(r"\d+", t) for t in m[1:]):
-        return "kill <pid>"
+    if w0 in PURGES or (w0 == "kill" and any(re.fullmatch(r"\d+", t) for t in m[1:])):
+        # raw tokens: _mot() strips paths, which would turn "/PID" into "pid"
+        try:  # purge judgement is fail-CLOSED: any error refuses
+            pid = _pid_unique(w0, [w0] + [t.strip("\"'`").lower() for t in mots[1:]])
+            if pid is not None and navigateur_de_test(pid):
+                return None
+        except Exception:  # noqa: BLE001
+            pass
+        return w0 if w0 in PURGES else "kill <pid>"
     return None
 
 

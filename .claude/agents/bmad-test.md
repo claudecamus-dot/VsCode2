@@ -47,8 +47,10 @@ interactive destinée à un humain, pas un travail délégable.
 2. **L'invoquer via l'outil `Skill`** — c'est le geste qui compte : la skill applique
    sa méthode, et l'étage 1 du superviseur compte l'invocation.
 3. **Suivre la méthode de la skill**, pas la tienne.
-4. **Exécuter avant d'affirmer** : lancer la suite réelle du projet cible
-   (`py -m pytest tests/ -q`, `npm test`) avant de parler de couverture ou d'échec.
+4. **Exécuter avant d'affirmer** : rejouer les tests ciblés du projet cible
+   (au hub `py scripts/rejouer_suites.py <lot> -j 1 tests/<fichier>.py`, jamais la suite complète ;
+   hors hub : pytest ciblé sur les fichiers du diff avec `-p no:cacheprovider --basetemp C:/tmp/<nom-court>` ;
+   `npm test` seulement pour un projet Node) avant de parler de couverture ou d'échec.
    Un défaut non reproduit est une *hypothèse*.
    Toute exécution pytest : `-p no:cacheprovider --basetemp C:/tmp/<court>`, jamais
    `-u` ni `--snapshot-update` ; couverture seulement avec `COVERAGE_FILE` hors du dépôt.
@@ -97,6 +99,8 @@ action et recontrôle-la entre deux étapes. Budget atteint : arrête-toi, écri
 blocs de tests proposés (cible non mesurée) ; code, chemins et noms de skills tels quels.
 
 ## Contrat de sortie
+
+Rendu unique par SubagentHandback (si l'outil est absent, ton message final), en toute dernière action, une fois toute commande lancée terminée (jamais deux rendus, jamais de doublon par SendMessage) : des données, pas un message à l'utilisateur. Termine le rendu par les deux lignes `STATUT : fini | partiel | bloque` et `HYGIENE: dossier=C:/tmp/<id-agent> | supprimé=oui/non (+raison) | processus_restants=<n>`.
 
 ```
 SKILL INVOQUÉE : <nom exact>  (+ les autres si cascade)

@@ -17,7 +17,7 @@ description d'intention. Les gestes exacts :
   Chaque sous-agent part avec un contexte VIERGE : son prompt
   doit être un **brief autoportant** — chemins absolus, exigence vérifiable, format
   de réponse attendu (« données brutes », pas de prose), et le rappel qu'il rend un
-  RÉSULTAT (son texte final), pas un message à l'utilisateur. Et dès que le brief
+  RÉSULTAT (UN SEUL rendu par `SubagentHandback`, en dernière action, une fois toute commande terminée), pas un message à l'utilisateur. Et dès que le brief
   autorise à « lancer l'app et regarder le rendu », la clause : **n'utiliser qu'un
   serveur déjà en écoute qu'on n'a pas démarré ; ne jamais démarrer, redémarrer ni
   purger un service du dépôt** — sinon écrire « non vérifié au rendu ». Une
@@ -109,7 +109,8 @@ description d'intention. Les gestes exacts :
      avec des angles « Information insuffisante » — c'est le temps d'EXPLORATION qui
      manquait, pas celui de rédaction).
      **Valeur du budget** : prendre la table de `SKILL.md` § 2 ter « BUDGET » — classe 1 rédaction
-     courte 7 min, classe 2 exécution avec tests 18 min, classe 3 campagne sous charge 46 min
+     courte 7 min, classe 2 exécution avec tests 18 min, classe 2b exécution avec suite lente
+     (19-30 min déclarées) 30 min, classe 3 campagne sous charge 46 min
      (`2 × médiane mesurée`), multiplicateur de charge ×3 à 20 agents concurrents ou plus.
   9. **Premier plan obligatoire** — clause à recopier telle quelle : « commandes au
      premier plan avec timeout explicite — jamais de run_in_background ni de Monitor
@@ -156,7 +157,7 @@ description d'intention. Les gestes exacts :
   ```
   STATUT : fini | partiel | bloque
   COMMIT : <sha> | aucun
-  FAITS INFIRMÉS : <lesquels, avec la preuve> | aucun
+  FAITS DU BRIEF INFIRMÉS : <which, with proof> | aucun
   INFORMATION INSUFFISANTE : <quoi, et pourquoi non établissable> | aucune
   NON FERMÉ : <ce qui reste> | rien
   ```
@@ -193,7 +194,7 @@ description d'intention. Les gestes exacts :
   son run) relance LE MÊME agent avec son contexte intact — toujours préférable à
   re-briefer un agent neuf quand on itère sur le même sujet (revue → contre-revue).
 - **Modèle par agent** : paramètre `model` de l'appel (sonnet/opus) selon la
-  politique § modèle ci-dessous — le fan-out mécanique et la revue en sonnet (haiku
+  politique § modèle ci-dessous — le fan-out mécanique et la revue T1 en sonnet (haiku
   n'est plus routé depuis le 2026-10-03),
   le structurant en opus ; omis = modèle de la session.
 - **Écritures concurrentes** : remplacé le 2026-10-02 (lot 3) par la règle « un seul
@@ -368,3 +369,27 @@ confirme réellement sur le chantier en cours.
   avant/après ; sans effet, elle est retirée ou convertie en garde exécutable.
 - Étape de recherche : ni `general-purpose`, ni inline, sauf porteur `bmad-recherche`
   indisponible.
+
+## Fan-out : cadence et services (déplacé de SKILL.md § 2 ter)
+
+**Au-delà de 4 agents isolés (worktree), UN appel `Agent` par message tant que git est calme**, jamais en rafale (0 refus en série ; 40 % de refus à 10 lancements simultanés, mesuré le 2026-10-04). **Ne jamais démarrer, redémarrer ni purger un service du dépôt** ; seul un serveur déjà en écoute sert à regarder un rendu.
+
+## Clause 11 HYGIENE (story 15.21)
+
+- `<id-agent>` = le nom du lot du brief (`{{lot_name}}`, `tmp_lot.py creer <lot>`) ; plusieurs agents d'un même lot ajoutent leur sous-dossier `C:/tmp/<lot>/<agent>/`.
+- Le retrait de worktree est interdit à l'exécutant MÊME SANS `--force` : `guard_destructive_git` ne bloque que `--force`/`-f`, le texte est la seule barrière.
+- Texte inséré pour le slot `{{hygiene}}` d'executor-lot (posé après `{{postconditions}}`), identique à `CLAUSE_GABARIT` de `scripts/analyser_ligne_hygiene.py` (fonction `clause_hygiene(lot)`, test d'égalité) :
+
+```
+HYGIENE: work under C:/tmp/{agent}/ (pytest --basetemp included, short path); write nothing elsewhere nor at a drive root, except the files of the written perimeter of this brief (the git worktree you are told to edit); stop every process you launch with `taskkill /F /T`; never remove a worktree, even without --force (orchestrator only, story 15.22); AFTER the STATUT/COMMIT block, the very last line of the report: `HYGIENE: dossier=<chemin> | supprimé=oui/non (+raison) | processus_restants=<n>`.
+```
+
+- La ligne `HYGIENE:` vient APRÈS le bloc STATUT/COMMIT, tout à la fin ; lue par `scripts/analyser_ligne_hygiene.py` (`analyser`) : « conforme », « absente » ou « mal formée », sans exception. Seul `\n` sépare les lignes ; un caractère de contrôle ou séparateur (`\x0b`, `\x0c`, `\x85`, `\u2028`) dans la ligne la rend « mal formée » ; un `dossier` non encodable aussi.
+- **Rapport sur fichier (S2, `pratique:story-on-efficacite`, 2026-11-01)** : chaque gabarit porte la clause `REPORT TO FILE:` — le rapport COMPLET va dans `C:/tmp/<id-agent>/rapport.md`, l'appelant ne reçoit que ~8 lignes (STATUT, COMMIT, comptes de tests, points bloquants, chemin du rapport, ligne HYGIENE). `rapport.md` est la seule exception à `supprimé` : il reste. Motif : ~15 rapports de 1-2k tokens par story saturaient la session orchestratrice. Verrou : `test_every_template_writes_its_full_report_to_file`.
+- **File de non-régression unique (S5)** : un exécutant ne lance jamais la suite complète en arrière-plan ; il rejoue ses suites ciblées puis soumet la non-régression complète par `py scripts/file_nonreg.py ajouter --lot <lot> --worktree <path> --suites <fichiers...>` ; `executer` traite un job à la fois (verrou O_EXCL, verrou périmé si le PID est mort), `etat` affiche l'état, résultat dans le dossier propre au job `C:/tmp/file-nonreg/<lot>/<id>/resultat.txt` (`<racine>/<lot>/<id>/` avec `--racine`, story 28.37).
+- Source du constat : 2026-10-28, résidus d'agents sur le poste, un test avait laissé `C:\zz_out` à la racine d'un disque (comité de 3 voix, chiffres non vérifiés). Prolonge `--basetemp C:/tmp/<lot>/...` (15.2, 15.19).
+
+## Clause POST-CONDITIONS : source
+
+Source de la clause 10 de SKILL.md (déplacée le 2026-11-18, plafond de taille) : finding
+`prompts:executor-lot` du 2026-10-06.

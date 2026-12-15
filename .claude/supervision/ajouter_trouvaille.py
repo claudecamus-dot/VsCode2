@@ -27,7 +27,16 @@ Usage :
      --titre "<titre court>" --url "https://..." --type pratique \\
      --projets VSCode1,VScode5 --pertinence "<pourquoi, une phrase>" \\
      [--source-referentiel "..."] [--regle-proposee "..."] \\
-     [--action-corrective "..."] [--revue-par-pairs oui|non|inconnu]
+     [--action-corrective "..."] [--revue-par-pairs oui|non|inconnu] \\
+     [--domaine agentic|stories|dev|test]
+
+Domaine (story 28.50) : vocabulaire ferme `DOMAINES`, optionnel (un appel sans domaine
+reste accepte, les entrees anciennes n'en ont pas) ; une valeur hors vocabulaire est
+refusee sans rien ecrire. Un `papier` qui porte un domaine, quel qu'il soit (agentic,
+stories, dev ou test), exige `--revue-par-pairs` (exigence de la skill veille-agentic,
+« Qualifier un papier » ; agentic inclus par decision utilisateur du 2026-11-30, tracee
+dans arbitrages.json, cible story:28.50). Un papier SANS domaine garde la regle
+anterieure : `revue_par_pairs` facultatif.
 
 Env (tests) : AGENT_SUPERVISION_VEILLE (meme variable qu'adopter_trouvaille.py /
 ecarter_trouvaille.py — un seul nom pour rediriger les trois scripts vers le meme
@@ -50,6 +59,11 @@ VEILLE_PATH = os.environ.get("AGENT_SUPERVISION_VEILLE") or os.path.join(
 TYPES_CONNUS = ("agent", "sous-agent", "skill", "rules", "playbook", "framework",
                 "outil", "pratique", "papier")
 REVUE_CONNUES = ("oui", "non", "inconnu")
+# Vocabulaire ferme du domaine d'une trouvaille (story 28.50).
+DOMAINES = ("agentic", "stories", "dev", "test")
+# Domaines ou un `papier` doit dire son niveau de revue par les pairs : tous
+# (agentic inclus, decision utilisateur du 2026-11-30). Sans domaine : facultatif.
+DOMAINES_REVUE_EXIGEE = DOMAINES
 
 # Longueurs bornees par champ — une trouvaille est un resume, pas un dump de page.
 MAX_LONGUEURS = {
@@ -103,7 +117,8 @@ USAGE = ('ajouter_trouvaille : usage : --titre "<titre>" --url "https://..." '
          '--type <agent|sous-agent|skill|rules|playbook|framework|outil|pratique|papier> '
          '--projets <P1,P2> --pertinence "<pourquoi>" '
          '[--source-referentiel "..."] [--regle-proposee "..."] '
-         '[--action-corrective "..."] [--revue-par-pairs oui|non|inconnu]')
+         '[--action-corrective "..."] [--revue-par-pairs oui|non|inconnu] '
+         '[--domaine agentic|stories|dev|test]')
 
 
 def _refus(msg: str) -> int:
@@ -115,7 +130,7 @@ def _forme_canonique(valeur: str) -> str:
     """Forme sur laquelle chercher les marqueurs : NFKC (plie la pleine chasse et
     les ligatures, « ＳＹＳＴＥＭ » -> « SYSTEM ») puis retrait des caracteres de
     format invisibles (categorie Cf : largeur nulle, bidi) qui, inseres dans un
-    mot, le cachaient au motif (« SYS​TEM: » passait, revue adverse du
+    mot, le cachaient au motif (« SYS\u200bTEM: » passait, revue adverse du
     2026-09-23)."""
     s = unicodedata.normalize("NFKC", valeur)
     return "".join(c for c in s if unicodedata.category(c) != "Cf")
@@ -144,6 +159,7 @@ def main(argv=None, veille_path=None) -> int:
     regle_proposee = _nettoyer_texte(a.get("regle_proposee") or "")
     action_corrective = _nettoyer_texte(a.get("action_corrective") or "")
     revue_par_pairs = _nettoyer_texte(a.get("revue_par_pairs") or "").lower()
+    domaine = _nettoyer_texte(a.get("domaine") or "").lower()
 
     # --- Schema : champs obligatoires ---------------------------------------
     if not titre:
@@ -163,6 +179,13 @@ def main(argv=None, veille_path=None) -> int:
     if revue_par_pairs and revue_par_pairs not in REVUE_CONNUES:
         return _refus(f"`revue-par-pairs` doit etre parmi {REVUE_CONNUES} : "
                        f"« {revue_par_pairs} ».")
+    if domaine and domaine not in DOMAINES:
+        return _refus(f"`domaine` hors vocabulaire : « {domaine} ». "
+                       f"Admis : {list(DOMAINES)}.")
+    if type_ == "papier" and domaine in DOMAINES_REVUE_EXIGEE and not revue_par_pairs:
+        return _refus(f"`revue_par_pairs` manquant pour un papier du domaine "
+                       f"« {domaine} » : --revue-par-pairs oui|non|inconnu exige "
+                       "(un preprint reste citable, il n'est pas une autorite).")
 
     # --- Longueurs bornees ---------------------------------------------------
     champs = {
@@ -239,6 +262,8 @@ def main(argv=None, veille_path=None) -> int:
         entree["action_corrective"] = action_corrective
     if revue_par_pairs:
         entree["revue_par_pairs"] = revue_par_pairs
+    if domaine:
+        entree["domaine"] = domaine
 
     data["entrees"].append(entree)
     horodatage = dt.datetime.now().astimezone().replace(microsecond=0).isoformat()

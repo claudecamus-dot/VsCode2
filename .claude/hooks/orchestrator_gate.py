@@ -2,7 +2,9 @@
 
 Injecte à chaque demande de travail un rappel court (~50 tokens) : qualifier
 silencieusement, orchestrer si multi-étapes/multi-agents, sinon exécution directe.
-Silencieux sur les commandes slash (l'utilisateur invoque déjà explicitement une skill).
+Silencieux sur les commandes slash (l'utilisateur invoque déjà explicitement une skill)
+et sur les notifications en file (`<task-notification>`, `<agent-message>`) : elles n'ont
+aucune demande à qualifier (lot s-grille, 2026-12-13).
 Ne bloque jamais : toute erreur est avalée, exit 0.
 Conception : `.claude/skills/agent-orchestrator/SKILL.md` (étape 1, qualification).
 
@@ -37,10 +39,13 @@ partait donc se faire committer dans les 5 dépôts : `.gitignore` du hub, et
 l'ignore aussi dans `arbre_sale()`, sans quoi il serait signalé « reliquat de la séance
 précédente » à chaque démarrage, pour toujours.
 """
+import contextlib
 import datetime as dt
 import json
 import os
+import re
 import sys
+import threading
 
 GRID = (
     "[orchestrateur] Qualifier en silence : demande de travail multi-etapes ou "
@@ -50,12 +55,33 @@ GRID = (
     ".claude/orchestration/catalogue.md"
 )
 
+# A queued notification fires UserPromptSubmit too, and the payload `prompt` is then the
+# raw notification text: `<task-notification>...` (background task) or
+# `<agent-message from="ID">\n<body>\n</agent-message>` (sub-agent hand-back). Measured on
+# two real sessions (2026-12-13, lot s-grille): 65.6 % (223/340) and 55.1 % (156/283) of the
+# grid emissions followed one. The grid qualifies a HUMAN request; a notification has none,
+# so it gets no grid and its journal line is marked `notif` (left out of the qualification
+# ratio). Anchored at the start of the text: a prompt that merely MENTIONS the tag, or a
+# sibling tag (`<task-notification-parser>`, `<agent-messages>`), is still a request.
+_NOTIFICATION = re.compile(r"\s*<(?:task-notification|agent-message)[\s>]")
+
 _HOOKS_DIR = os.path.dirname(os.path.abspath(__file__))
 JOURNAL = os.environ.get("AGENT_ORCHESTRATION_PROMPTS") or os.path.join(
     os.path.dirname(_HOOKS_DIR), "orchestration", "prompts.jsonl")
 
 
-def journaliser(prompt: str, slash: bool, session_id=None) -> None:
+def est_notification(prompt: str) -> bool:
+    """True when `prompt` is a queued notification, not something the user typed.
+
+    Known limit: an `<agent-message>` that carries a REAL instruction (a sub-agent asking
+    the user to decide, or relaying a request) is treated like any notification and no
+    longer receives the grid. Accepted: the tag cannot tell the two apart without reading
+    the body, and a wrong grid on 55-66 % of emissions cost more than a missed one.
+    """
+    return _NOTIFICATION.match(prompt) is not None
+
+
+def journaliser(prompt: str, slash: bool, session_id=None, notif: bool = False) -> None:
     """Une ligne par prompt vu. Fail-open intégral : un journal qui ne peut pas
     s'écrire ne doit jamais coûter une demande à l'utilisateur."""
     try:
@@ -69,6 +95,9 @@ def journaliser(prompt: str, slash: bool, session_id=None) -> None:
         # `log_run.py` rejoint tout seul. Un identifiant, jamais le texte du prompt.
         if isinstance(session_id, str) and session_id.strip():
             ligne["session_id"] = session_id.strip()
+        # Only written when true: a line of a real prompt keeps its three/four keys.
+        if notif:
+            ligne["notif"] = True
         with open(JOURNAL, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(ligne, ensure_ascii=False) + "\n")
     except OSError as exc:
@@ -92,7 +121,6 @@ try:
     _stdin_borne, _ecrire_journal_stdin, _journal_attente = _lier(globals(), __file__)
 except Exception:  # noqa: BLE001 - exported without the helper: still bounded
     def _lsb(delai=15.0, flux=None):
-        import threading
         f = flux if flux is not None else sys.stdin
         boite = {}
 
@@ -137,12 +165,10 @@ def _stdin_ou_fail_open(delai=15.0):
 
 def _armer_chien_de_garde():
     """Bounded lifetime (< the 30 s hook timeout); no-op when the helper is absent."""
-    try:
+    with contextlib.suppress(Exception):  # noqa: BLE001
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        from _stdin_borne import armer_chien_de_garde
+        from _stdin_borne import armer_chien_de_garde  # noqa: PLC0415 - fail-open, optional
         armer_chien_de_garde(25.0, 0)
-    except Exception:  # noqa: BLE001
-        pass
 
 
 def main() -> int:
@@ -154,8 +180,9 @@ def main() -> int:
     slash = brut.lstrip().startswith("/")
     # `n_car` mesure le prompt BRUT, pas la version lstrip()ée qui servait à détecter
     # « /» : un espace de tête n'est pas une micro-tâche plus petite (revue 2026-09-02).
-    journaliser(brut, slash, data.get("session_id"))
-    if slash:
+    notif = est_notification(brut)
+    journaliser(brut, slash, data.get("session_id"), notif)
+    if slash or notif:
         return 0
     print(GRID)
     return 0

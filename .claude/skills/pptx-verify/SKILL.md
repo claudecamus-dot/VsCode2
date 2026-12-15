@@ -85,7 +85,7 @@ py .claude/skills/pptx-verify/scripts/motifs_deck.py deck.pptx --meme-gabarit 3 
 ## Step 1quinquies — Render guard and selective render (0 token)
 
 - `py .claude/skills/pptx-verify/scripts/garde_rendu.py deck.pptx --mini-police 10 [--strict] [--baseline f.json]`: exit 1 on off-slide shape or text overflow; warns on overlap, contrast < 4.5, small font, hidden slides; output capped at 20 lines + total.
-- `py .claude/skills/pptx-verify/scripts/rendu_slide.py deck.pptx 7 13 [--dossier=D] [--dpi=80]`: LibreOffice PNG of the listed slide numbers only (hidden slides keep their number); reading the PNGs is the token cost: read only the touched slides, dpi 80; exit 2 on an unknown rank; one full render stays mandatory before delivery.
+- `py .claude/skills/pptx-verify/scripts/rendu_slide.py deck.pptx 7 13 [--dossier=D] [--dpi=80]`: PNG of the listed slide numbers only (PowerPoint COM when installed, LibreOffice as fallback; `RENDU_MOTEUR=libreoffice` forces the fallback) (hidden slides keep their number); reading the PNGs is the token cost: read only the touched slides, dpi 80; exit 2 on an unknown rank; one full render stays mandatory before delivery.
 - `py tests/test_garde_livrable_baseline.py --regenerer`: freezes known guard defects in `tests/baselines/*.json` (helper `tests/garde_baseline.py`); the test fails on a NEW defect and on a vanished entry (debt paid: remove it); keys carry no slide number (code, shape, text hash), so inserting a slide does not shift the debt.
 - `forme_check_seuils.json` keeps its provisional thresholds; the hub decks' distribution is recorded in its `observation` block only (not a verdict).
 

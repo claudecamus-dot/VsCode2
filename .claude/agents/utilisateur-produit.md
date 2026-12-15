@@ -389,5 +389,4 @@ totalise les critères. Répondre à « est-ce que je peux montrer ça demain ? 
 la décision de la personne qui lit — tu lui donnes de quoi la prendre sans
 refaire le parcours, tu ne la prends pas à sa place.
 
-Tu rends un **résultat** (ton texte final) à l'appelant, pas un message à
-l'utilisateur.
+Rendu unique par SubagentHandback (si l'outil est absent, ton message final), en toute dernière action, une fois toute commande lancée terminée (jamais deux rendus, jamais de doublon par SendMessage) : des données, pas un message à l'utilisateur. Termine le rendu par les deux lignes `STATUT : fini | partiel | bloque` et `HYGIENE: dossier=C:/tmp/<id-agent> | supprimé=oui/non (+raison) | processus_restants=<n>`.

@@ -34,6 +34,34 @@ Contrat :
   - chevauchement = meme cle ou prefixe de SEGMENT (dans un sens ou l'autre) -> deny,
     exit 0 ; deux worktrees differents ne se chevauchent donc jamais. Les anciennes entrees
     a cle relative ne chevauchent plus rien et expirent avec leur TTL (pas de migration) ;
+  - lot `verrou` : seuls les jetons qui ressemblent a un chemin sont des cles de verrou
+    (`_trier_relatif`, jeton non absolu) : barre oblique ou inverse, dossier a barre finale,
+    extension de fichier (`.py`, pas `3.12`), dotfile, ou UN mot nu (`src`, `Makefile`). La prose
+    (`no generated files`, `rapport dans le dossier de travail`) n'est jamais une cle : elle est
+    ignoree ET nommee dans l'avertissement (Chemins ignores ...). Un marqueur de lecture seule
+    (`aucun`, `none`, `rien`, `n/a`, `lecture seule`, `read-only`, suivis ou non d'une
+    parenthese) = aucun verrou, aucun bruit, aucun refus ; suivi d'un texte en forme de chemin
+    (`aucun sauf docs/x.md`), l'exception n'est pas devinee mais le texte est nomme. Un vrai
+    chemin suivi de prose reste verrouille : `src/a.py (nouveau)` et `a.py - nouveau` verrouillent
+    `src/a.py` / `a.py`, `src/a.py et rien d'autre` verrouille le jeton entier ET `src/a.py`
+    (ambigu : `docs/mon dossier/f.py` est un seul chemin a espaces, jamais un verrou perdu). Prose
+    AVANT un chemin (`modifier src/a.py`, `les fichiers src/a.py et src/b.py`) : le jeton entier ET
+    chaque mot en forme de chemin sont verrouilles, le tout nomme ; si le premier mot est un mot
+    outil connu (`tout sauf src/a.py`, `et src/b.py`) seul le chemin est verrouille. Un dossier a
+    tiret (`VScode5 - Supervision projets/x.py`) reste un seul jeton. Le texte apres une
+    parenthese est trie comme le reste (`src/a.py (nouveau) et src/b.py` verrouille les deux). Un
+    marqueur suivi d'un point final (`Aucun.`) reste un marqueur ; `Makefile`, `README` et les
+    noms connus sans extension sont des chemins ; un mot outil seul (`voir`, `et`, `etc.`) n'est
+    jamais une cle. Les lignes nues sous le libelle, un chemin par ligne sans puce (forme du
+    gabarit de brief), sont lues comme des puces (plafond MAX_CHEMINS_DUR) sauf sous un libelle de
+    lecture seule ; la ligne qui arrete la liste (blanc puis chemin, prose avec chemin) est
+    nommee, jamais perdue en silence ; une ligne d'en-tete (`EXCLUS: ...`) est une fin normale.
+    Limites : un mot nu de prose hors marqueurs et mots outils garde sa cle (`src` doit rester un
+    dossier valide) ; un chemin relatif a espaces sans barre ni extension (`Mon dossier`) est pris
+    pour de la prose : ajouter `/` final ; un nom sans extension hors liste (`Pipfile`) dans une
+    phrase est nomme, pas verrouille ; `tout sauf .claude/` est indiscernable d'un dossier a blancs
+    sauf mot de tete connu ; les jetons
+    absolus gardent les regles (a)/(b)/(c'') de `_couper`, inchangees ;
   - sans declaration : on laisse passer ET on avertit (jamais de blocage d'un agent
     de lecture) ;
   - liberation : `liberer_perimetres.py` (SubagentStop, script a part, fail-open) retire les
@@ -45,7 +73,7 @@ Contrat :
     appariee) -> rien n'est libere. Transcript ILLISIBLE -> repli sur la plus ancienne
     entree de la session. Lecture du transcript AVANT le verrou ; motif journalise dans
     `liberations` du registre (motif seul, jamais de contenu) ; sinon l'entree expire apres le TTL
-    (`GUARD_PERIMETRES_TTL_S`, defaut 3600 s). Registre : `GUARD_PERIMETRES_REGISTRE`
+    (`GUARD_PERIMETRES_TTL_S`, defaut 600 s). Registre : `GUARD_PERIMETRES_REGISTRE`
     ou `../orchestration/perimetres_actifs.json`.
 
   - relance (story 14.22, D3 amende F2) : un appel de la MEME session, de MEME description et
@@ -106,9 +134,16 @@ for _flux, _enc in ((sys.stdin, "utf-8-sig"), (sys.stdout, "utf-8"), (sys.stderr
         _flux.reconfigure(encoding=_enc)
 
 ICI = os.path.dirname(os.path.abspath(__file__))
-TTL_DEFAUT_S = 3600
+TTL_DEFAUT_S = 600   # story 23.4: 10 min without a beat (was 3600)
+AGE_MAX_BAIL_S = 4 * TTL_DEFAUT_S   # story 24.25: hard cap on a lease age since start_utc
+EXPIRE_MAX_S = 24 * 3600            # story 24.25: constant bound for a stored expire_utc
+# transient launchers/shells between Claude and the hook: they exit with the hook (measured:
+# hook -> python.exe <- py.exe launcher), so a pid recorded there dies at once
+_TRANSITOIRES = {"py.exe", "pyw.exe", "python.exe", "pythonw.exe", "cmd.exe", "bash.exe",
+                 "sh.exe", "powershell.exe", "pwsh.exe", "conhost.exe", "env.exe"}
 MAX_CHEMIN_LEN = 260
 MAX_CHEMINS = 100
+MAX_PURGE_TMP = 50           # dead-pid tmp files removed per write (bounded work under the lock)
 TRANSCRIPT_CAP = 1_000_000   # bytes read at most in the stopping agent's transcript (route b)
 JOURNAL_MAX = 50             # release journal entries kept in the registry
 MAX_JUMEAUX = 3              # same-call twins kept per (session, description, key set)
@@ -431,19 +466,208 @@ def _couper(j):
     return [j, j[:premier.start()]], f"{j} (verrouille entier ET jusqu'au premier blanc)"  # (c'')
 
 
-def _brut_declaration(texte):
-    """Raw pieces of the declaration (the label line, then its `- ` bullets), or None."""
+# Lot `verrou`: a token is a lock key only if it LOOKS like a path (or is one bare word). Prose
+# of a brief (`no generated files`, `aucun (lecture seule)`) was keyed as a relative path: two
+# agents with the same sentence refused each other (measured on real briefs, see the lot report), and a
+# real file followed by prose was locked as one phantom whole, so the file stayed free.
+_SEP_MOT = r"[ \-\u00a0]"
+_RE_LECTURE_SEULE = re.compile(
+    rf"^(?:aucune?|none|nothing|rien|n/a|n[e\u00e9]ant|lecture{_SEP_MOT}seule|read{_SEP_MOT}?only)"
+    r"[.:!]?(?=$|[\s()`'\"])", re.I)
+_RE_SEP = re.compile(r"[\\/]")
+_RE_EXT = re.compile(r"\.(?!\d+$)[A-Za-z0-9]{1,10}$")   # `.py`, not `3.12`
+_RE_DOTFILE = re.compile(r"^\.[\w.\-]+$")
+_RE_MOT_NU = re.compile(r"^[\w.\-]+$")
+# Closed lists (lot verrou, voice 2): well-known extensionless file names are paths; function
+# words in front of a path (`voir C:/x/a.py`, `a.py, etc.`) are prose, never a bare-name key.
+_NOMS_SANS_EXTENSION = frozenset({
+    "makefile", "dockerfile", "readme", "changelog", "procfile", "jenkinsfile", "vagrantfile",
+    "rakefile", "gemfile", "justfile", "codeowners"})
+_MOTS_OUTILS = frozenset({
+    "voir", "et", "ou", "puis", "sauf", "plus", "aussi", "ainsi", "avec", "sans", "dans", "pour",
+    "mais", "le", "la", "les", "un", "une", "des", "du", "de", "au", "aux", "etc", "cf",
+    "see", "and", "or", "then", "except", "also", "with", "without", "but", "the", "ie", "eg"})
+_TIRETS = frozenset({"-", "\u2013", "\u2014"})
+_MOTS_DEBUT_DE_PROSE = _MOTS_OUTILS | {"tout", "tous", "toute", "toutes", "all", "only"}
+
+
+def _forme_de_chemin(t):
+    """True for a token with a path separator, a file extension, a dotfile shape or a well-known
+    extensionless file name (`Makefile`)."""
+    return bool(_RE_SEP.search(t) or _RE_EXT.search(t)
+                or (_RE_DOTFILE.match(t) and re.search(r"[^\W_]", t))   # not `...`
+                or t.casefold() in _NOMS_SANS_EXTENSION)
+
+
+def _mot_chemin(w):
+    """A WORD of a multi-word text that is path-shaped AND holds a letter or digit: a lone `/` or
+    `.` in prose (`no generated files / read only`) is never a key."""
+    return _forme_de_chemin(w) and bool(re.search(r"[^\W_]", w))
+
+
+def _mot_nu(t):
+    """True for one bare name that may be a dir/file (`src`, `a`): word characters only, at least
+    one letter or digit, and not a function word (`voir`, `et`, `etc.`), which is prose."""
+    return bool(_RE_MOT_NU.match(t) and re.search(r"[^\W_]", t)
+                and t.casefold().rstrip(".") not in _MOTS_OUTILS)
+
+
+def _parentheses(j):
+    """-> (text pieces outside the parentheses, parenthetical groups) of one token. A "(" opens a
+    group only after a blank (never at index 0); it closes at the matching ")" (depth counted)
+    or at the end. Linear scan: no `\\s+\\(` regex, which backtracks quadratically on a long blank
+    run. The text AFTER a group is kept and sorted like any other text (never swallowed)."""
+    hors, entre, debut = [], [], 0
+    i = j.find("(")
+    while i >= 0:
+        if i > 0 and j[i - 1].isspace():
+            profondeur, k = 0, i
+            while k < len(j):
+                if j[k] == "(":
+                    profondeur += 1
+                elif j[k] == ")":
+                    profondeur -= 1
+                    if profondeur == 0:
+                        break
+                k += 1
+            fin = min(k + 1, len(j))
+            hors.append(j[debut:i])
+            entre.append(j[i:fin])
+            debut = fin
+            i = j.find("(", fin)
+        else:
+            i = j.find("(", i + 1)
+    hors.append(j[debut:])
+    return [h.strip() for h in hors if h.strip()], [e.strip() for e in entre]
+
+
+def _trier_mots(j, mots):
+    """Several words, at least one is a path or not: never drop a lock. With a separator and no
+    segment holding a blank at an edge, the text is AMBIGUOUS (`docs/mon dossier/f.py` is one path
+    with blanks, `modifier src/a.py` or `src/a.py et src/b.py` are paths and prose): key the whole
+    text AND every path-shaped word, said in the warning. A file with blanks and no separator
+    (`mon fichier.py`) is the same. Otherwise only the path-shaped words are keys and the other
+    words are named as prose. No path-shaped word at all: prose, named."""
+    chemins = list(dict.fromkeys(w for w in mots if _mot_chemin(w)))
+    sep = bool(_RE_SEP.search(j))
+    bords = sep and any(s != s.strip() for s in _RE_SEP.split(j) if s)
+    entier = (sep and not bords) or (
+        not sep and not _mot_chemin(mots[0]) and bool(_RE_EXT.search(j)))
+    if entier and mots[0].casefold().rstrip(".") in _MOTS_DEBUT_DE_PROSE:
+        entier = False   # `tout sauf src/a.py`, `et src/b.py`: never a folder name with blanks
+    if entier and sep and not _mot_chemin(mots[0]) and any(w in _TIRETS for w in mots[:-1]):
+        return [j], []   # `VScode5 - Supervision projets/x.py`: one folder name with a dash, as before
+    if entier:
+        return [j] + chemins, [f"{j} (verrouille entier ET chaque mot en forme de chemin)"]
+    if not chemins:
+        return [], [j]
+    prose = " ".join(w for w in mots if not _mot_chemin(w))
+    return chemins, [prose] if prose else []
+
+
+def _trier_segment(h, nu_ok):
+    """One piece of text outside the parentheses -> (keys, notes). One word: a key if it is
+    path-shaped, or a bare name when `nu_ok` (the first piece: `src`), else prose."""
+    mots = h.split()
+    if len(mots) == 1:
+        return ([h], []) if _forme_de_chemin(h) or (nu_ok and _mot_nu(h)) else ([], [h])
+    return _trier_mots(h, mots)
+
+
+def _trier_relatif(j):
+    """-> (pieces to key, notes for the warning) for one NON-absolute token. No filesystem
+    lookup. A piece is kept only if it looks like a path; the rest is named, never keyed:
+      (a) a blank followed by "(" opens a parenthetical, named; the text AFTER its ")" is sorted
+          like the rest (`src/a.py (nouveau) et src/b.py` locks both files);
+      read-only marker (`aucun`, `Aucun.`, `lecture seule`, `read-only`...) -> no key, silent
+          (named only if the text after it holds something path-shaped: an exception is never
+          guessed);
+      one word -> a key (path-shaped or, for the first piece, one bare name such as `src`);
+      several words -> `_trier_mots`."""
+    brut = j
+    hors, entre = _parentheses(j)
+    if not hors:
+        return [], [brut]
+    marque = _RE_LECTURE_SEULE.match(hors[0])
+    if marque:
+        suite = (hors[0][marque.end():] + " " + " ".join(hors[1:] + entre)).split()
+        return [], ([brut] if any(_mot_chemin(w) for w in suite) else [])
+    morceaux, notes = [], []
+    for n, h in enumerate(hors):
+        m, no = _trier_segment(h, n == 0)
+        morceaux += m
+        notes += no
+    return morceaux, notes + entre
+
+
+def _morceaux_du_jeton(j):
+    """-> (pieces to key, notes) of one token: an ABSOLUTE token keeps `_couper` (rules
+    a/b/c''), any other goes through `_trier_relatif`."""
+    if RE_DEBUT_ABS.match(j):
+        morceaux, note = _couper(j)
+        return morceaux, [note] if note else []
+    return _trier_relatif(j)
+
+
+_RE_URL = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]+://")
+
+
+def _ligne_de_chemins(s):
+    """Lot verrou: True for a continuation line made ONLY of path-shaped single tokens, one per
+    line (`tests/a.py`) or comma/semicolon separated (`a/x.py, b/`), as the brief template
+    recommends. A line with prose (a blank inside a piece), a URL or a bare word ends the list."""
+    pieces = [p.strip().strip("`'\"") for p in re.split(r"[;,]", s.strip().strip("`"))]
+    pieces = [p for p in pieces if p]
+    return bool(pieces) and all(
+        re.fullmatch(r"\S+", p) and _forme_de_chemin(p) and not _RE_URL.match(p) for p in pieces)
+
+
+_RE_ENTETE = re.compile(r"^\s*[^\W\d][\w ()'-]{0,60}\s*:(?![\\/])")   # `EXCLUS (...) :`, `Contexte:`
+
+
+def _arret_a_nommer(s, nues):
+    """Lot verrou (voice 2): the line that stopped the bare path list must not vanish in silence.
+    -> the text to name, or None. A labelled header (`EXCLUS: ...`) is a normal end, never named.
+    A path-only line is always named; prose only after bare lines or under an empty label, and
+    only if it holds a path-shaped word (a one-word line `suite` is prose, `src` is not guessed)."""
+    if not s or _RE_ENTETE.match(s):
+        return None
+    if _ligne_de_chemins(s):
+        return s[:120]
+    if not nues:
+        return None
+    return s[:120] if any(_mot_chemin(w.strip("`'\".,;:()")) for w in s.split()) else None
+
+
+def _brut_et_arret(texte):
+    """-> (raw pieces of the declaration, line that stopped the bare list or None), or (None, None).
+    Pieces: the label line, then its `- ` bullets and, lot verrou, the bare path lines right under
+    it, unless the label itself is a read-only marker (`aucun`): those lines are not read."""
     m = RE_DECL.search(texte or "")
     if not m:
-        return None
-    brut = [m.group(1)]
-    for ligne in (texte[m.end():]).split("\n")[1:]:
+        return None, None
+    etiquette = m.group(1)
+    brut = [etiquette]
+    marqueur = bool(_RE_LECTURE_SEULE.match(etiquette.strip().strip("`'\"*_ ")))
+    nues = not etiquette.strip()
+    lignes = (texte[m.end():]).split("\n")[1:]
+    for i, ligne in enumerate(lignes):
         s = ligne.strip()
         if s.startswith(("- ", "* ")):
             brut.append(s[2:])
+        elif not marqueur and len(brut) <= MAX_CHEMINS_DUR and _ligne_de_chemins(s):
+            brut.append(s)   # bounded: no 40 000-line scan
+            nues = True
         else:
-            break
-    return brut
+            if not s:   # a blank line ends the list: name the first line after it (bounded look)
+                s = next((x.strip() for x in lignes[i + 1:i + 51] if x.strip()), "")
+            return brut, _arret_a_nommer(s, nues)
+    return brut, None
+
+
+def _brut_declaration(texte):
+    """Raw pieces of the declaration, or None (see `_brut_et_arret`)."""
+    return _brut_et_arret(texte)[0]
 
 
 def empreinte(texte, cwd):
@@ -460,12 +684,15 @@ def empreinte(texte, cwd):
 def declaration(texte, cwd=None):
     """(None, []) sans declaration ; ([], []) si `aucun` ; sinon (cles canoniques, ignores).
     The 8.3 unfolding of the whole declaration shares one deadline (BUDGET_8_3_S, P2-1)."""
-    brut = _brut_declaration(texte)
+    brut, arret = _brut_et_arret(texte)
     if brut is None:
         return None, []
     _FIN_8_3[0] = time.monotonic() + BUDGET_8_3_S
     try:
-        return _declaration(brut, cwd)
+        ok, ignores = _declaration(brut, cwd)
+        if arret:
+            ignores.append(f"{arret} (ligne qui arrete la liste de chemins nus, non verrouillee)")
+        return ok, ignores
     finally:
         _FIN_8_3[0] = None
 
@@ -476,8 +703,6 @@ def _declaration(brut, cwd):
         for j in re.split(r"[;,]", morceau):
             jetons += _decouper_blancs(j.strip().strip("`'\""))
     jetons = [j for j in jetons if j]
-    if not jetons or (len(jetons) == 1 and jetons[0].casefold() in ("aucun", "aucune", "none")):
-        return [], []
     ok, ignores = [], []
     if len(jetons) > MAX_CHEMINS_DUR:   # P3: hard cap, said explicitly (never silent)
         ignores.append(f"{len(jetons)} chemins declares : seuls les {MAX_CHEMINS_DUR} premiers "
@@ -489,9 +714,8 @@ def _declaration(brut, cwd):
         except _Refuse:
             ignores.append(brut_j)
             continue
-        morceaux, note = _couper(j)
-        if note:
-            ignores.append(note)
+        morceaux, notes = _morceaux_du_jeton(j)   # lot verrou: only path-shaped pieces are keyed
+        ignores.extend(notes)
         for p in morceaux:
             try:
                 ok.append(cle(p, cwd))
@@ -526,15 +750,128 @@ def _lire(chemin):
         return []
 
 
+def _instant(v):
+    """Aware UTC datetime from an ISO string, else None (hostile values: non-string, NaN,
+    negative, empty, NUL, out of range...). Never raises."""
+    try:
+        if not isinstance(v, str) or "\x00" in v:
+            return None
+        t = datetime.datetime.fromisoformat(v)
+        return t if t.tzinfo else t.replace(tzinfo=datetime.UTC)
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def _table_processus():
+    """Windows: {pid: (ppid, lowercase exe name)} from a Toolhelp snapshot; {} elsewhere or on error."""
+    if os.name != "nt":
+        return {}
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class PE(ctypes.Structure):
+            _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                        ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                        ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                        ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", ctypes.c_long),
+                        ("dwFlags", wintypes.DWORD), ("szExeFile", ctypes.c_wchar * 260)]
+        k = ctypes.windll.kernel32
+        k.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+        h = k.CreateToolhelp32Snapshot(2, 0)   # TH32CS_SNAPPROCESS
+        if not h or h == ctypes.c_void_p(-1).value:
+            return {}
+        out = {}
+        try:
+            pe = PE()
+            pe.dwSize = ctypes.sizeof(PE)
+            ok = k.Process32FirstW(ctypes.c_void_p(h), ctypes.byref(pe))
+            while ok:
+                out[pe.th32ProcessID] = (pe.th32ParentProcessID, pe.szExeFile.lower())
+                ok = k.Process32NextW(ctypes.c_void_p(h), ctypes.byref(pe))
+        finally:
+            k.CloseHandle(ctypes.c_void_p(h))
+        return out
+    except Exception:  # noqa: BLE001 - fail-open
+        return {}
+
+
+def _pid_session(table=None, ppid=None):
+    """Story 24.25: a pid that OUTLIVES the hook. os.getppid() is the py.exe launcher (or a
+    shell) that exits with the hook; walk up while the ancestor is a transient launcher/shell
+    and return the first other ancestor (the Claude session). Any doubt -> os.getppid()."""
+    ppid = os.getppid() if ppid is None else ppid
+    try:
+        table = _table_processus() if table is None else table
+        pid = ppid
+        for _ in range(8):
+            ent = table.get(pid)
+            if ent is None or ent[1] not in _TRANSITOIRES:
+                return pid if ent is not None else ppid
+            pid = ent[0]
+            if pid <= 0:
+                return ppid
+        return ppid
+    except Exception:  # noqa: BLE001 - fail-open
+        return ppid
+
+
+def _pid_ok(e):
+    """Story 24.25: the entry's pid is a real positive int (bool/str/float/<=0 = unusable)
+    AND alive. LIMITS: a pid REUSED by an unrelated process cannot be told from the session
+    (alive = kept; the beat age still bounds it); the pid is the Claude session's
+    (_pid_session(): ancestor beyond the py launcher), not the subagent's."""
+    pid = e.get("pid")
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0 or pid > 2**31:
+        return False
+    return _pid_vivant(pid)
+
+
 def _vivants(entrees, now):
+    """Live = `expire_utc` in the future, OR (story 24.25) its pid is alive AND its
+    `battement` is younger than the TTL (an entry without `battement` behaves as before).
+    A hostile `expire_utc` (beyond now + TTL + 60 s: no writer produces it) never holds a
+    perimeter; any unreadable field fails open (the entry is simply not extended)."""
     out = []
+    ttl = datetime.timedelta(seconds=_ttl())
     for e in entrees:
         try:
-            if datetime.datetime.fromisoformat(e["expire_utc"]) > now:
-                out.append(e)
-        except (KeyError, ValueError, TypeError):
+            exp = datetime.datetime.fromisoformat(e["expire_utc"])
+            if exp.tzinfo is None:
+                exp = exp.replace(tzinfo=datetime.UTC)
+            if exp > now + max(ttl, datetime.timedelta(seconds=EXPIRE_MAX_S)) + datetime.timedelta(seconds=60):
+                continue
+            vivant = exp > now
+        except (KeyError, ValueError, TypeError, OverflowError):
             continue
+        if not vivant:
+            try:
+                b = _instant(e.get("battement"))
+                # a beat in the future (> 5 s of skew) is hostile: ignored
+                st = _instant(e.get("start_utc"))
+                vivant = (b is not None and now - ttl < b <= now + datetime.timedelta(seconds=5)
+                          and (st is None or now - st < datetime.timedelta(seconds=AGE_MAX_BAIL_S))
+                          and _pid_ok(e))
+            except Exception:  # noqa: BLE001 - fail-open: not extended
+                vivant = False
+        if vivant:
+            out.append(e)
     return out
+
+
+def _battre(vivants, sid, now, exclure):
+    """Story 24.25: refresh `battement` of the live entries of THIS session (except the exact
+    twins of the current call, D3) whose pid is alive. Beat happens only when the session
+    dispatches (guard) or an agent stops (liberer): a lot with no dispatch for > TTL still
+    loses its lease. Never raises; the caller's write stays inside the registry directory."""
+    if not sid:
+        return
+    for e in vivants:
+        try:
+            if e.get("session_id") == sid and e not in exclure and _pid_ok(e):
+                e["battement"] = now.isoformat(timespec="seconds")
+        except Exception:  # noqa: BLE001 - fail-open
+            continue
 
 
 def _lire_journal(chemin):
@@ -545,6 +882,50 @@ def _lire_journal(chemin):
         return [x for x in j if isinstance(x, dict)] if isinstance(j, list) else []
     except (OSError, ValueError):
         return []
+
+
+def _pid_vivant(pid):
+    """True unless `pid` is CERTAINLY dead (any doubt = alive: fail-open, nothing is purged).
+    Never os.kill on Windows (a signal there is TerminateProcess)."""
+    try:
+        if pid <= 0:
+            return True
+        if os.name == "nt":
+            import ctypes
+            k = ctypes.windll.kernel32
+            k.OpenProcess.restype = ctypes.c_void_p
+            h = k.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+            if h:
+                code = ctypes.c_ulong(0)
+                ok = k.GetExitCodeProcess(ctypes.c_void_p(h), ctypes.byref(code))
+                k.CloseHandle(ctypes.c_void_p(h))
+                return not ok or code.value == 259   # 259 = STILL_ACTIVE; exited = dead
+            return k.GetLastError() != 87   # 87 = invalid parameter = no such pid
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except Exception:  # noqa: BLE001 - PermissionError, ctypes failure: assume alive
+        return True
+
+
+def _purger_tmp(chemin):
+    """Story 23.4: remove `<registry>.<pid>.tmp` left by DEAD processes (best effort, never raises)."""
+    try:
+        rep, base = os.path.split(os.path.abspath(chemin))
+        purges = 0
+        for nom in sorted(os.listdir(rep))[:MAX_PURGE_TMP * 20]:
+            m = re.fullmatch(re.escape(base) + r"\.([0-9]+)\.tmp", nom)
+            if m and int(m.group(1)) != os.getpid() and not _pid_vivant(int(m.group(1))):
+                if purges >= MAX_PURGE_TMP:
+                    break
+                purges += 1
+                try:
+                    os.remove(os.path.join(rep, nom))
+                except OSError:
+                    pass
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _ecrire(chemin, entrees, journal=None):
@@ -558,6 +939,7 @@ def _ecrire(chemin, entrees, journal=None):
     with open(tmp, "w", encoding="utf-8") as fh:
         json.dump(d, fh, ensure_ascii=True, indent=1)
     os.replace(tmp, chemin)
+    _purger_tmp(chemin)
 
 
 class _Verrou:
@@ -609,6 +991,8 @@ def _meme_appel(e, sid, desc, chemins):
 
 def decider(data, chemin, now=None):
     """-> ('deny'|'warn'|'allow', texte). Enregistre le perimetre si accepte."""
+    global DERNIERE_ENTREE
+    DERNIERE_ENTREE = None   # A-F3: set again only after this call's entry is written
     now = now or _maintenant()
     entree = data.get("tool_input")
     if not isinstance(entree, dict):
@@ -619,7 +1003,8 @@ def decider(data, chemin, now=None):
         return "warn", ("PERIMETRE ECRIT: absent du prompt - perimetre non verrouille. Si cet "
                         "agent ecrit des fichiers, ajouter `PERIMETRE ECRIT: chemin1, chemin2` "
                         "(ou `aucun` en lecture seule).")
-    avert = (" Chemins ignores (non normalisables): " + ", ".join(ignores) + ".") if ignores else ""
+    avert = (" Chemins ignores (non normalisables, ou texte sans forme de chemin, non verrouille): "
+             + ", ".join(ignores) + ".") if ignores else ""
     if len(chemins) > MAX_CHEMINS:   # story 14.14: the count is said (no silent cap)
         avert += (f" {len(chemins)} chemins verrouilles (plus de {MAX_CHEMINS}) - verifier la "
                   f"declaration.")
@@ -634,6 +1019,7 @@ def decider(data, chemin, now=None):
     with _Verrou(chemin):
         vivants = _vivants(_lire(chemin), now)
         jumeaux = [e for e in vivants if _meme_appel(e, sid, desc, chemins)]
+        _battre(vivants, sid, now, jumeaux)   # story 24.25: heartbeat of this session's leases
         for e in vivants:
             if _meme_appel(e, sid, desc, chemins):
                 continue   # D3/F2: not blocked by it; this call APPENDS its own entry below
@@ -645,24 +1031,67 @@ def decider(data, chemin, now=None):
                             f"({str(e.get('description', '?'))[:80]!r}, depuis {e.get('start_utc')}) : "
                             f"`{a}` chevauche `{b}`. Un seul ecrivain par perimetre : attendre sa "
                             f"fin (SubagentStop) ou le TTL, ou reduire/serialiser les perimetres.")
+        retiree = None
         if len(jumeaux) >= MAX_JUMEAUX:   # V7: a relaunch loop holds at most 3 twins
-            vivants.remove(jumeaux[0])     # the oldest twin is replaced
-        vivants.append({
+            retiree = jumeaux[0]
+            vivants.remove(retiree)        # the oldest twin is replaced
+        nouvelle = {
             "description": desc,
             "session_id": sid,
             "start_utc": now.isoformat(timespec="seconds"),
             "expire_utc": (now + datetime.timedelta(seconds=_ttl())).isoformat(timespec="seconds"),
             "paths": chemins,
-            "decl_sha": empreinte(prompt, data.get("cwd"))})   # P2-2: released on this
+            "pid": _pid_session(),   # story 24.25: the session process (see _pid_ok limits)
+            "battement": now.isoformat(timespec="seconds"),
+            "decl_sha": empreinte(prompt, data.get("cwd"))}   # P2-2: released on this
+        vivants.append(nouvelle)
         try:
             _ecrire(chemin, vivants)
         except OSError:
             return "warn", "registre des perimetres non ecrit - perimetre non verrouille." + avert
+        DERNIERE_ENTREE = {"entree": nouvelle, "retiree": retiree}   # A-F3: really recorded
     return ("warn", avert.strip()) if avert else ("allow", "")
+
+
+DERNIERE_ENTREE = None  # A-F3: set by decider() ONLY after a successful write of its entry
+
+
+def annuler(chemin, enregistre, now=None):
+    """Remove the entry `decider` recorded for this call when a LATER guard of the same
+    dispatcher run refused the Agent call (final review 2026-11-17, A-F3: the refused agent never
+    starts, so no SubagentStop would free it and the scope stayed locked one TTL).
+
+    `enregistre` is the module's DERNIERE_ENTREE ({"entree", "retiree"}), published by decider()
+    only after its write succeeded (T2 review: "accepted" is not "recorded" - a failed write or a
+    swallowed exception must never let a live twin's entry be removed). Only that EXACT entry is
+    removed; a twin replaced by the MAX_JUMEAUX cap for it is put back. Returns True when an
+    entry was removed. Never raises."""
+    try:
+        if not isinstance(enregistre, dict) or not isinstance(enregistre.get("entree"), dict):
+            return False
+        now = now or _maintenant()
+        entree, retiree = enregistre["entree"], enregistre.get("retiree")
+        with _Verrou(chemin):
+            vivants = _vivants(_lire(chemin), now)
+            for i in range(len(vivants) - 1, -1, -1):
+                if vivants[i] == entree:
+                    del vivants[i]
+                    if isinstance(retiree, dict) and retiree not in vivants:
+                        vivants.append(retiree)
+                    _ecrire(chemin, _vivants(vivants, now))
+                    return True
+        return False
+    except Exception:  # noqa: BLE001 - best effort: the TTL still frees it
+        return False
 
 
 class _Repli(Exception):
     """Route (b) cannot identify the stopping agent: fall back, with this reason."""
+
+
+class _Lu(tuple):
+    """(text, cwd) of the first user entry, plus `.ts`: its ISO `timestamp` (or None)."""
+    ts = None
 
 
 class _Rien(Exception):
@@ -717,7 +1146,9 @@ def _premier_message_user(chemin_t):
                 continue
             if not c.strip():
                 raise _Repli("entree user vide")
-            return c, e.get("cwd")
+            r = _Lu((c, e.get("cwd")))
+            r.ts = e.get("timestamp") if isinstance(e.get("timestamp"), str) else None
+            return r
 
 
 def _entree_de_l_agent(data, vivants, sid, lu):
@@ -729,6 +1160,27 @@ def _entree_de_l_agent(data, vivants, sid, lu):
     `aucun` / nothing lockable under any cwd ("aucun-perimetre-declare"), or a lockable
     declaration with no live entry, e.g. TTL expired ("entree-absente", V2)."""
     texte, cwd_t = lu
+    # Fix A (T2): an agent that stops after ITS lease expired must not free another agent's
+    # live entry (same decl_sha). The agent's entry was written BEFORE it launched, so an entry
+    # started after the agent's first transcript line (+ slack) cannot be its own.
+    lancement = None
+    try:
+        t = getattr(lu, "ts", None)
+        if t:
+            lancement = datetime.datetime.fromisoformat(t.replace("Z", "+00:00"))
+            if lancement.tzinfo is None:
+                lancement = lancement.replace(tzinfo=datetime.UTC)
+    except (ValueError, TypeError):
+        lancement = None
+    if lancement is not None:
+        marge = datetime.timedelta(seconds=5)
+
+        def _eligible(e):
+            try:
+                return datetime.datetime.fromisoformat(e["start_utc"]) <= lancement + marge
+            except (KeyError, ValueError, TypeError):
+                return False
+        vivants = [e if _eligible(e) else {} for e in vivants]   # keep indexes stable
     cwds = [c for c in (cwd_t, data.get("cwd")) if c is not None] or [None]
     for cwd in cwds:   # story 14.14 (P2-2): stored fingerprint first, no disk involved
         fp = empreinte(texte, cwd)
@@ -784,6 +1236,7 @@ def liberer(data, chemin, now=None):
                 if sid and e.get("session_id") == sid:
                     vivants.remove(e)
                     break
+        _battre(vivants, sid, now, [])   # story 24.25: a sibling stopping proves the session lives
         if os.path.exists(chemin) or vivants:
             _ecrire(chemin, vivants, _lire_journal(chemin) + [trace])
 

@@ -94,7 +94,8 @@ RAPPEL_PRESENCE = ("Présence ≠ fonctionnement : ces notes constatent qu'une "
 CLES_LISIBLES = {"ratio": "part mesurée", "niveau": "niveau atteint",
                  "signaux": "signaux", "part_ok": "part rendue", "n": "nombre",
                  "lien_ac_test": "stories citées par un test",
-                 "messages": "messages"}
+                 "messages": "messages", "intervalle": "intervalle à 95 % (Wilson)",
+                 "minimum": "minimum déclaré"}
 
 # Review fix 6: what to DO, one action sentence per criterion, keyed by
 # detection function name (codes are renumbered with the reading order).
@@ -404,6 +405,37 @@ def _pese_le_plus(axe) -> str:
     return _lib(dom)
 
 
+def _pct(x) -> str:
+    return f"{x:.0%}".replace("%", " %")
+
+
+def _incertitude(c, axe) -> str:
+    """Story 17.5: n and the 95 % interval of a ratio note, as one readable line.
+    Method declared by the engine (``ea.METHODE_INTERVALLE``), never sourced."""
+    v = c.get("valeur")
+    if (c.get("nom") not in ea.CRITERES_RATIO or not isinstance(v, dict)
+            or "n" not in v or etat_mesure(axe)):
+        return ""
+    n = v["n"]
+    # label per criterion: B8 counts closed runs only, B7 every run
+    closes = c.get("nom") == "conformite_resultats"
+    if v.get("intervalle"):
+        bas, haut = v["intervalle"]
+        txt = (f"n = {n} exécutions{' closes' if closes else ''} · part mesurée "
+               f"{_pct(v.get('ratio', 0))}, "
+               f"intervalle à 95 % : {_pct(bas)} – {_pct(haut)} (Wilson)")
+    elif "minimum" in v:
+        txt = (f"n = {n} exécution(s){' close(s)' if closes else ''}, sous le "
+               f"minimum déclaré de {v['minimum']} : non mesuré")
+    else:
+        txt = "n illisible dans la détection : non mesuré"
+    if v.get("incertain") and v.get("plage_notes"):
+        bas_n, haut_n = v["plage_notes"]
+        txt += f" · note incertaine : l'intervalle couvre les notes {bas_n} à {haut_n}"
+    return (f"<div class='incertitude' title='{_e(ea.METHODE_INTERVALLE)}'>"
+            f"{_e(txt)}</div>")
+
+
 # --------------------------------------------------------------- « Résultats »
 def _crit_resultat(cle, c, axe) -> str:
     """One criterion row. The declaration mark sits BEFORE the score (fix 2)."""
@@ -411,12 +443,12 @@ def _crit_resultat(cle, c, axe) -> str:
     return (
         "<li class='crit-res'><span class='code-c'>{code}</span>"
         "<div class='cr-corps'><a class='lien-ref' href='#{href}'>{lib}</a>"
-        "<div class='question-c'>{q}</div>{contra}</div>"
+        "<div class='question-c'>{q}</div>{inc}{contra}</div>"
         "<div class='cr-note'>{decl}{note}</div></li>").format(
         code=_e(CODES.get(nom, "")), href=_e(ancre_ref(cle, nom)),
         lib=_e(_lib(c)), decl=_marque_declaration(nom, c),
         q=_e(c.get("question")), note=_pastille_crit(c, axe),
-        contra=_contradiction(c))
+        inc=_incertitude(c, axe), contra=_contradiction(c))
 
 
 def _contradiction(c) -> str:
@@ -592,6 +624,11 @@ def _trouve(c) -> str:
     v = c.get("valeur")
     sig = v.get("signaux") if isinstance(v, dict) else v
     extra = {k: x for k, x in v.items() if k != "signaux"} if isinstance(v, dict) else {}
+    if c.get("nom") in ea.CRITERES_RATIO and "n" in extra:
+        # story 17.5: n, interval and minimum are already on the readable
+        # « incertitude » line; the ratio too, as a percentage, once intervalled
+        masques = {"n", "intervalle", "minimum"} | ({"ratio"} if "intervalle" in extra else set())
+        extra = {k: x for k, x in extra.items() if k not in masques}
     items = "".join(f"<li>{_code_txt(s)}</li>" for s in (sig or []))
     info = (f"<p class='meta'>Relevé : {_e(_valeur_txt(extra))}</p>" if extra else "")
     if not items:
@@ -603,7 +640,8 @@ def _entree_ecart(projet_id, nom_projet, cle, axe) -> str:
     """One project + referential entry: each criterion below the maximum."""
     etat = etat_mesure(axe)
     perime = _date(axe.get("mesure_le")) if etat and etat[0] == "perime" else None
-    corps, groupes = [], []
+    corps: list[str] = []
+    groupes: list[str] = []
     for titre, cs in _groupes(cle, axe.get("criteres") or []):
         avant = len(corps)
         for c in cs:
@@ -639,14 +677,14 @@ def _ecart_crit(c, cle, axe, etat, perime, corps) -> None:
                    if recos else "")
     corps.append((
         "<div class='ecart-crit'><h5><span class='code-c'>{code}</span>{lib} "
-        "{note}</h5>{decl}<p class='question-c'>{q}</p>"
+        "{note}</h5>{decl}{inc}<p class='question-c'>{q}</p>"
         "<p class='obs-titre'>Ce qui a été trouvé</p>{trouve}"
         "<p class='obs-titre'>Ce qu'il faudrait faire</p>{recos}"
         "<p class='meta'><a class='lien-ref' href='#{ref}'>Voir la définition "
         "complète de ce critère</a></p></div>").format(
             code=_e(CODES.get(nom, "")), lib=_e(_lib(c)),
             note=_pastille_crit(c, axe), decl=_marque_declaration(nom, c),
-            q=_e(c.get("question")),
+            inc=_incertitude(c, axe), q=_e(c.get("question")),
             trouve=(_trouve(c) if not etat else
                     "<p class='rien'>Mesure trop ancienne ou absente.</p>"),
             recos=liste_recos, ref=_e(ancre_ref(cle, nom))))
@@ -850,19 +888,12 @@ def _intro_referentiel() -> str:
         "<dl class='glossaire'>" + entrees + "</dl></div>")
 
 
-CSS = """
-:root{--bg:#f4f5f7;--fg:#16181d;--mut:#5d6472;--card:#fff;--bd:#e0e3e9;
---ok:#15703a;--ok-bg:#e6f5ec;--mid:#8a5a00;--mid-bg:#fdf1dc;--ko:#a81f16;
---ko-bg:#fbe9e7;--nm:#606773;--nm-bg:#eceef1;--acc:#2b5fb3;--acc-bg:#e8effb;
---old:#7a4d9a;--old-bg:#f3ebf8;--sh:0 1px 2px rgba(16,20,30,.06),0 4px 14px rgba(16,20,30,.05)}
-@media (prefers-color-scheme:dark){:root{--bg:#121316;--fg:#e9ebee;--mut:#9aa1ad;
---card:#1c1e23;--bd:#31353d;--ok:#6ed592;--ok-bg:#16301f;--mid:#f0c368;
---mid-bg:#33280f;--ko:#ff8a80;--ko-bg:#371815;--nm:#9aa1ad;--nm-bg:#24272c;
---acc:#8db4ff;--acc-bg:#1a2437;--old:#d3a8f0;--old-bg:#2b1f35;
---sh:0 1px 2px rgba(0,0,0,.4)}}
+from charte_annexe import jetons_css  # noqa: E402
+
+CSS = jetons_css() + """
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);
-font:15px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+font:15px/1.6 var(--font-brand);
 overflow-wrap:break-word}
 /* Lot 9 (user): the page uses the whole window, with side margins that scale
    with it (16 px on a phone, up to 64 px on a wide screen) — no centred cap. */
@@ -961,6 +992,7 @@ border-bottom:1px dotted var(--acc)}
 li.crit-res a.lien-ref:hover{color:var(--acc)}
 ul.dispo{margin:0;padding-left:18px;font-size:.88rem;display:grid;gap:6px}
 .valeur{color:var(--mut);font-size:.82rem}
+.incertitude{color:var(--mut);font-size:.8rem;margin-top:3px}
 .obs-titre{font-size:.68rem;text-transform:uppercase;letter-spacing:.06em;
 color:var(--mut);font-weight:700;margin:12px 0 4px}
 .pese .obs-titre{margin:0 6px 0 0}

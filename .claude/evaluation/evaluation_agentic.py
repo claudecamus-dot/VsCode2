@@ -26,6 +26,16 @@ Measure -> note (declared per criterion in ``MODES``):
   « non mesuré » and « non applicable » (solution_agentic_maitrisee) are NEVER a number and never
   enter a mean (C5).
 
+Sample size and uncertainty (story 17.5): a note computed from a RATIO of
+observations (``CRITERES_RATIO``: blocages_traces, conformite_resultats) carries
+``n`` (the observations counted) and a 95 % interval on that ratio, in its
+``valeur``. The interval method is CHOSEN BY THIS TOOL, not sourced by the story:
+the Wilson score interval (``intervalle_wilson``, z = 1.96), a standard interval
+for a binomial proportion that stays inside [0, 1] and is not degenerate at 0 or
+n successes. Under ``MIN_OBSERVATIONS`` observations, or when n cannot be read,
+the note is « non mesuré »: « 10/10 » on three runs is not a certainty. The
+interval is displayed, it never moves the note.
+
 Constraints (C1-C5, atelier n°6, unchanged):
   C1 every criterion's ``fonction_mesure`` is the name of a function of
      ``detection_generique.FONCTIONS`` (checked at import AND by the tests).
@@ -55,7 +65,9 @@ Output shape::
 """
 from __future__ import annotations
 
+import ast
 import json
+import math
 import os
 import re
 import sys
@@ -132,8 +144,29 @@ MODES = {nom: "binaire" for ref in dg.REFERENTIELS.values() for nom in ref}
 MODES["niveau_orchestration"] = "echelle"
 MODES["blocages_traces"] = "ratio_inv"
 MODES["structure_mandats_agents"] = "part"
+# Story 17.6 (user decision: DISPLAY ONLY). Deliberately absent from
+# dg.REFERENTIELS, so no bareme, axis or mean ever reads it: it sits beside the
+# hub block (``comportement_observe``), never inside ``axes``.
+MODES["cout_par_run_verifie"] = "affichage"
 
 SEUILS_ECHECS = (0.05, 0.1, 0.2, 0.35)  # estimated thresholds, not published ones
+
+# Story 17.5 — sample size and uncertainty of a ratio note.
+CRITERES_RATIO = ("blocages_traces", "conformite_resultats")
+MIN_OBSERVATIONS = 10  # declared minimum of observations for a ratio note: kept by user decision 2026-11-20
+Z_95 = 1.96  # two-sided 95 % normal quantile
+METHODE_INTERVALLE = ("intervalle de score de Wilson à 95 % (z = 1,96) sur la part "
+                      "mesurée — méthode choisie par l'outil, non sourcée par la story 17.5 ; "
+                      "elle suppose des exécutions indépendantes : celles d'une même session "
+                      "sont corrélées, l'intervalle réel est donc plus large")
+_INCERTITUDE = (f" Chaque note porte n, le nombre d'exécutions comptées, et un "
+                f"intervalle de score de Wilson à 95 % sur la part mesurée (méthode "
+                f"choisie par l'outil, non sourcée) ; sous {MIN_OBSERVATIONS} exécutions, "
+                f"ou si n est illisible : « non mesuré ».")
+# Fallback when the detector emits no ``n`` key: n as stated in its signal text,
+# anchored on the whole signal so a journal path cannot be read as n (T1 m2).
+_RX_N = {"blocages_traces": re.compile(r": (\d+) exécution\(s\), (\d+) en échec$"),
+         "conformite_resultats": re.compile(r"^(\d+)/(\d+) exécutions closes")}
 _ECHELLE = {0: 2, 1: 2, 2: 4, 3: 6, 4: 8, 5: 10}
 
 _COMB_BINAIRE = ("10 si au moins un des signaux décrits est trouvé (pratique présente), "
@@ -148,7 +181,7 @@ _COMBINAISONS = {
         "La note suit la part d'exécutions en ÉCHEC FRANC dans le journal : 10 sous 5 %, "
         "puis 8, 6 et 4 aux seuils 5 / 10 / 20 %, et 2 à partir de 35 % (seuils estimés). "
         "Une exécution « partielle » ou en attente de validation n'est PAS un échec. "
-        "Sans journal d'exécution : « non mesuré »."),
+        "Sans journal d'exécution : « non mesuré »." + _INCERTITUDE),
     "structure_mandats_agents": (
         "Critère conditionnel et gradué : « non applicable » (hors moyenne) sans "
         "définition d'agent. Sinon, la part moyenne des 6 blocs lisibles sans jugement "
@@ -165,7 +198,8 @@ _COMBINAISONS = {
         "l'absence de jeu d'évaluation reste « non mesuré », jamais une note devinée."),
     "conformite_resultats": (
         _COMB_BINAIRE + " Présent si au moins la moitié des exécutions closes sont "
-        "livrées du premier coup. Le score repose sur ce que le journal DÉCLARE."),
+        "livrées du premier coup. Le score repose sur ce que le journal DÉCLARE."
+        + _INCERTITUDE),
     "politique_modele_effort": (
         _COMB_BINAIRE + " Présent si au moins 2 modèles ou efforts différents sont "
         "déclarés. Le score note une DÉCLARATION, pas une preuve d'application."),
@@ -355,6 +389,62 @@ def est_note(n):
 
 
 # ------------------------------------------------ detection -> note (v2)
+def intervalle_wilson(k, n, z=Z_95):
+    """(low, high) Wilson score interval of the proportion ``k / n``, rounded to
+    3 decimals. Declared method of story 17.5 (chosen, not sourced): centre
+    (p + z²/2n) / (1 + z²/n), half-width z·sqrt(p(1-p)/n + z²/4n²) / (1 + z²/n)."""
+    p = k / n
+    den = 1 + z * z / n
+    centre = (p + z * z / (2 * n)) / den
+    demi = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
+    return round(max(0.0, centre - demi), 3), round(min(1.0, centre + demi), 3)
+
+
+def plage_notes(intervalle, seuils, croissant):
+    """(min, max) of the notes reachable inside a Wilson interval ``(bas, haut)``:
+    the band of each bound, ordered. Equal bounds mean the note is not ambiguous."""
+    a = bande(intervalle[0], seuils, croissant)
+    b = bande(intervalle[1], seuils, croissant)
+    return (min(a, b), max(a, b))
+
+
+def _observations(nom, r):
+    """n of a ratio criterion: the detector's ``n`` key when present, else the
+    count stated in its signal text; None when no n can be read."""
+    n = r.get("n")
+    if isinstance(n, int) and not isinstance(n, bool):
+        return n if n >= 0 else None
+    for s in r.get("signaux") or []:
+        m = _RX_N[nom].search(str(s))
+        if m:
+            a, b = int(m.group(1)), int(m.group(2))
+            return a if nom == "blocages_traces" else b
+    return None
+
+
+def _noter_ratio(c, r, sig):
+    """Story 17.5: (valeur, note) of a ratio criterion, with n and its interval."""
+    ratio = r.get("ratio")
+    n = _observations(c["nom"], r)
+    if not est_note(ratio) or not math.isfinite(ratio) or not 0 <= ratio <= 1:
+        return sig, NON_MESURE
+    if n is None:
+        return {"ratio": round(ratio, 3), "n": "inconnu", "signaux": sig}, NON_MESURE
+    if n < MIN_OBSERVATIONS:
+        return ({"ratio": round(ratio, 3), "n": n, "minimum": MIN_OBSERVATIONS,
+                 "signaux": sig}, NON_MESURE)
+    val = {"ratio": round(ratio, 3), "n": n,
+           "intervalle": intervalle_wilson(round(ratio * n), n), "signaux": sig}
+    if c["mode"] == "ratio_inv":
+        # an interval spanning several bands makes the point note ambiguous:
+        # the note stays, but is labelled « incertain » with its range
+        plage = plage_notes(val["intervalle"], c["seuils"], c["croissant"])
+        if plage[0] != plage[1]:
+            val["incertain"], val["plage_notes"] = True, plage
+        return val, bande(ratio, c["seuils"], c["croissant"])
+    return val, 10 if sig else 2
+
+
 def noter(c, r):
     """(valeur, note) of criterion ``c`` from its detection result ``r``."""
     if not isinstance(r, dict):
@@ -365,6 +455,8 @@ def noter(c, r):
     if etat != "mesure":
         return r.get("signaux") or [], NON_MESURE
     sig = list(r.get("signaux") or [])
+    if c.get("nom") in CRITERES_RATIO:
+        return _noter_ratio(c, r, sig)
     if c["mode"] == "echelle":
         niv = r.get("niveau")
         if not isinstance(niv, int) or niv not in _ECHELLE:
@@ -386,7 +478,7 @@ def noter(c, r):
 
 # ------------------------------------------ hub-local readers (dispositif)
 def mesure_reprises(runs_path, crit):
-    runs = _jsonl(runs_path)[-FENETRE_RUNS:]
+    runs = [r for r in _jsonl(runs_path) if r.get("rattrapage") is not True][-FENETRE_RUNS:]
     if not runs:
         return None, NON_MESURE
     moy = sum(int(r.get("reprises") or 0) for r in runs) / len(runs)
@@ -436,6 +528,185 @@ def mesure_tokens(tokens_path):
     note = 10 if t.get("par_jour") and t.get("par_modele") else \
         8 if t.get("par_jour") else 6
     return {"messages": total.get("messages")}, note
+
+
+# ------------------------- observed behaviour: cost per verified run (17.6)
+# Display only (user decision 2026-11-18): no note, no threshold, no mean.
+LATENCE_ABSENTE = "absente"  # literal, never 0: a missing latency is not a fast one
+OCTETS_FIN_RUNS = 256 * 1024  # tail budget of runs.jsonl (append-only, read by the end)
+OCTETS_FIN_USAGE = 2 * 1024 * 1024  # tail budget of usage.jsonl (4.1 MB on 2026-11-18)
+SOURCE_MARQUEURS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "scan_projets.py")
+_RE_BLOC_MARQUEURS = re.compile(r"^MARQUEURS_VERIFICATION = \(.*?^\)", re.M | re.S)
+# Keys of ``jetons_detail`` = short names of log_usage.CLES_USAGE (equality locked by
+# a test: .claude/supervision/log_usage.py is not importable from the exported kit).
+CLES_JETONS = ("input", "output", "cache_creation", "cache_read")
+UNITE_COUT = ("jetons hors cache_read (input + output + cache_creation de jetons_detail, "
+              "fins de sous-agent de usage.jsonl dans [debut, ts] du run, même session_id)")
+
+
+def _fin_jsonl(path, max_octets):
+    """(objects, truncated): the JSON objects of the last ``max_octets`` of ``path``
+    (seek from the END, the beginning is never read), first cut line dropped."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            taille = fh.tell()
+            debut = max(0, taille - max_octets)
+            fh.seek(debut)
+            brut = fh.read(taille - debut)
+    except OSError:
+        return [], False
+    lignes = brut.decode("utf-8", errors="replace").splitlines()
+    if debut > 0 and lignes:
+        lignes = lignes[1:]
+    out = []
+    for ligne in lignes:
+        ligne = ligne.strip()
+        if not ligne:
+            continue
+        try:
+            obj = json.loads(ligne)
+        except ValueError:
+            continue
+        if isinstance(obj, dict):
+            out.append(obj)
+    return out, debut > 0
+
+
+def lire_fin_jsonl(path, n, max_octets=OCTETS_FIN_RUNS):
+    """The last ``n`` JSON objects of ``path``, reading at most ``max_octets`` from
+    its END (seek): the beginning of the file is never read nor parsed. The first,
+    possibly cut, line of the window is dropped; unreadable lines are skipped."""
+    objets, _ = _fin_jsonl(path, max_octets)
+    return objets[-n:] if n > 0 else []
+
+
+def marqueurs_verification(source=SOURCE_MARQUEURS):
+    """The verification markers of ``scan_projets.MARQUEURS_VERIFICATION``, read
+    from its source (no import: scan_projets imports this engine, and takes ~9 s to
+    load). None when the source is absent (exported kit) or unreadable: the caller
+    then says « non mesuré », never « everything verified »."""
+    try:
+        with open(source, encoding="utf-8") as fh:
+            m = _RE_BLOC_MARQUEURS.search(fh.read())
+        motifs = ast.literal_eval(m.group(0).split("=", 1)[1]) if m else None
+    except (OSError, ValueError, SyntaxError):
+        return None
+    if not isinstance(motifs, tuple) or not motifs or \
+            not all(isinstance(x, str) for x in motifs):
+        return None
+    return motifs
+
+
+def _a_plat(txt):
+    return unicodedata.normalize("NFKD", txt).encode("ascii", "ignore").decode().lower()
+
+
+def _fini(x):
+    """A finite, non-negative number (bool, NaN, Infinity and negatives rejected)."""
+    return est_note(x) and math.isfinite(x) and x >= 0
+
+
+def _instant(ts):
+    """Aware datetime of an ISO ``ts``; naive = local time, as log_run/log_usage write it."""
+    if not isinstance(ts, str) or not ts:
+        return None
+    try:
+        d = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.astimezone()
+
+
+def _detail(e):
+    """{key: tokens} of an event's ``jetons_detail``, or None if absent / not finite."""
+    d = e.get("jetons_detail")
+    if not isinstance(d, dict) or not all(_fini(d.get(k)) for k in CLES_JETONS):
+        return None
+    return {k: d[k] for k in CLES_JETONS}
+
+
+def _derniere_par_agent(evts):
+    """Only the LAST stop per ``agent_id`` counts (a background agent can leave
+    several stops, as in log_run._jointure_lignes); a stop without id is kept."""
+    dernier = {}
+    for i, e in enumerate(evts):
+        if isinstance(e.get("agent_id"), str) and e["agent_id"]:
+            dernier[e["agent_id"]] = i
+    return [e for i, e in enumerate(evts)
+            if not (isinstance(e.get("agent_id"), str) and e["agent_id"])
+            or dernier[e["agent_id"]] == i]
+
+
+def cout_par_run_verifie(runs_path, usage_path, motifs, n=FENETRE_RUNS,
+                         max_octets=OCTETS_FIN_RUNS, max_octets_usage=OCTETS_FIN_USAGE):
+    """Cost per VERIFIED successful run over the last ``n`` runs (display only).
+
+    A run is a verified success when ``resultat == "succes"`` AND its notes carry a
+    verification marker (same markers and flattening as
+    ``scan_projets.succes_sans_marqueur``); a success without marker is never
+    verified. Attribution (user arbitration after the T2 review): a verified run
+    gets only the ``subagent-stop`` events of ITS ``session_id`` whose ``ts`` lies in
+    [``debut``, ``ts``] of that run. A run without ``debut``/``ts``, or whose window
+    starts before the read tail of usage.jsonl, is not matched. Cost = tokens
+    excluding ``cache_read`` (from ``jetons_detail``); ``cache_read`` is reported
+    apart. Latency = mean finite ``duree_s`` of the verified runs, else « absente »."""
+    runs = lire_fin_jsonl(runs_path, n, max_octets)
+    succes = [r for r in runs if r.get("resultat") == "succes"]
+    out = {"mode": "affichage", "runs_lus": len(runs), "succes": len(succes),
+           "unite": UNITE_COUT, "succes_verifies": NON_MESURE,
+           "succes_sans_marqueur": NON_MESURE, "verifies_apparies": 0,
+           "couverture": NON_MESURE, "jetons_hors_cache": None, "jetons_cache_read": None,
+           "part_cache_read": NON_MESURE, "evenements_sans_jetons": 0,
+           "evenements_sans_detail": 0, "cout_par_run_verifie": NON_MESURE,
+           "latence_s": LATENCE_ABSENTE}
+    if not motifs:
+        return out
+    rx = [re.compile(m) for m in motifs]
+    verifies = [r for r in succes
+                if any(x.search(_a_plat(str(r.get("notes") or ""))) for x in rx)]
+    durees = [r["duree_s"] for r in verifies if _fini(r.get("duree_s"))]
+    out.update(succes_verifies=len(verifies), succes_sans_marqueur=len(succes) - len(verifies),
+               couverture=f"0 / {len(verifies)}",
+               latence_s=round(sum(durees) / len(durees), 1) if durees else LATENCE_ABSENTE)
+    fenetres = []
+    for r in verifies:
+        s, t0, t1 = r.get("session_id"), _instant(r.get("debut")), _instant(r.get("ts"))
+        if isinstance(s, str) and s.strip() and t0 and t1 and t0 <= t1:
+            fenetres.append((s, t0, t1))
+    evts, tronque = _fin_jsonl(usage_path, max_octets_usage) if fenetres else ([], False)
+    fins = [(e, _instant(e.get("ts"))) for e in evts if e.get("event") == "subagent-stop"]
+    fins = [(e, t) for e, t in fins if t is not None]
+    plus_ancien = min((t for _, t in fins), default=None)
+    hors_cache = cache_read = apparies = sans_jetons = sans_detail = 0
+    pris = set()
+    for s, t0, t1 in sorted(fenetres, key=lambda f: (f[2], f[1])):
+        if tronque and (plus_ancien is None or t0 < plus_ancien):
+            continue  # the tail does not reach back to the run's start: not matched
+        apparie = False
+        lot = [k for k, (e, t) in enumerate(fins)
+               if k not in pris and e.get("session_id") == s and t0 <= t <= t1]
+        pris.update(lot)  # an event is attributed to ONE run only (no double count)
+        for e in _derniere_par_agent([fins[k][0] for k in lot]):
+            if not _fini(e.get("jetons")):
+                sans_jetons += 1
+                continue
+            d = _detail(e)
+            if d is None:
+                sans_detail += 1
+                continue
+            hors_cache += d["input"] + d["output"] + d["cache_creation"]
+            cache_read += d["cache_read"]
+            apparie = True
+        apparies += apparie
+    out.update(verifies_apparies=apparies, evenements_sans_jetons=sans_jetons,
+               evenements_sans_detail=sans_detail, couverture=f"{apparies} / {len(verifies)}")
+    if apparies:
+        total = hors_cache + cache_read
+        out.update(jetons_hors_cache=hors_cache, jetons_cache_read=cache_read,
+                   part_cache_read=round(cache_read / total, 3) if total else NON_MESURE,
+                   cout_par_run_verifie=round(hors_cache / apparies))
+    return out
 
 
 _RE_ACCEPTE = re.compile(r"^(ACCEPTE|ADOPTE)(?![A-Z])")
@@ -597,6 +868,45 @@ def globale_sans_ajouts(bloc, exclus=CRITERES_AJOUTES_V3):
     return round(sum(notes) / len(notes), 1) if notes else NON_MESURE
 
 
+# --------------------- story 17.8: test-retest stability + detector drift
+# Only NOTES are compared: timestamps (``genere_le``, ``mesure_le``) change at
+# every run by construction and are not part of the score.
+def notes_evaluation(sortie):
+    """{"projets": {nom: {"globale", "axes": {axe: note}}}, "hub": {...}} of an
+    ``evaluer`` result: the score fields only, without any timestamp."""
+    def _n(bloc):
+        bloc = bloc or {}
+        return {"globale": bloc.get("globale"),
+                "axes": {k: a.get("note") for k, a in (bloc.get("axes") or {}).items()}}
+    return {"projets": {nom: _n(b) for nom, b in (sortie.get("projets") or {}).items()},
+            "hub": _n(sortie.get("hub"))}
+
+
+def diff_notes(avant, apres, _prefixe=""):
+    """Sorted [(path, before, after)] of the notes that differ; [] = identical."""
+    if isinstance(avant, dict) and isinstance(apres, dict):
+        out = []
+        for k in sorted(set(avant) | set(apres)):
+            out += diff_notes(avant.get(k), apres.get(k), f"{_prefixe}{k}/")
+        return out
+    return [] if avant == apres else [(_prefixe.rstrip("/"), avant, apres)]
+
+
+def derive_version(notes_avant, notes_apres, version_avant, version_apres):
+    """Per-project global-note gap between two detector versions, or None when the
+    version did not change. ``notes_*`` = {projet: globale}; a non-numeric note
+    (« non mesuré », « bloquant ») gives ``ecart`` None, never a number."""
+    if not version_avant or not version_apres or version_avant == version_apres:
+        return None
+    projets = {}
+    for nom in sorted(set(notes_avant) | set(notes_apres)):
+        a, b = notes_avant.get(nom), notes_apres.get(nom)
+        ecart = round(b - a, 1) if est_note(a) and est_note(b) else None
+        projets[nom] = {"avant": a, "apres": b, "ecart": ecart}
+    return {"version_avant": version_avant, "version_apres": version_apres,
+            "projets": projets}
+
+
 def _bloc(axes, verrou, mesure_le):
     return {"axes": axes, "globale": _globale(axes, verrou),
             "axes_non_mesures": [k for k, a in axes.items() if a["note"] == NON_MESURE],
@@ -722,7 +1032,19 @@ def evaluer_hub(racine, now):
     axes["tokens"] = _axe(d["tokens"], [un("tokens", "tokens", mesure_tokens, p["tokens"])],
                           tok_le or le["tokens"], now)
     mesure_le = max((x for x in le.values() if x), default=None)
-    return _bloc(axes, verrou_securite(p["diag"], p["arb"], None), mesure_le)
+    bloc = _bloc(axes, verrou_securite(p["diag"], p["arb"], None), mesure_le)
+    # Story 17.6: display only, outside ``axes`` so ``_globale`` never reads it.
+    # Any failure of this display-only reader degrades to « non mesuré »: it never
+    # costs the evaluation (T2 review, robustness).
+    try:
+        bloc["comportement_observe"] = cout_par_run_verifie(
+            p["runs"], os.path.join(racine, ".claude", "supervision", "usage.jsonl"),
+            marqueurs_verification())
+    except Exception as exc:  # any doubt degrades to « non mesuré », never a crash
+        bloc["comportement_observe"] = {"mode": "affichage", "cout_par_run_verifie": NON_MESURE,
+                                        "latence_s": LATENCE_ABSENTE,
+                                        "erreur": type(exc).__name__}
+    return bloc
 
 
 # --------------------------------- informatif « Qualité du produit » stage
@@ -927,3 +1249,47 @@ def _evaluer_notes(detections_par_projet, racine_hub, mesure_le, now, declaratio
                     for nom, det in sorted(detections_par_projet.items())},
         "hub": evaluer_hub(racine_hub, now),
     }
+
+
+# ------------------------- remote reports: machine + repository identity key
+# Story 18.2: a report sent back by a remote machine is keyed by (machine, depot),
+# never by the project name alone — two machines carrying a project of the same
+# name must coexist (``_evaluer_notes`` keys local projects by ``nom``, which is
+# only safe on one machine). The schema itself is checked hub-side by
+# ``scripts/valider_rapport_evaluation.py`` (not shipped in the kit); loading
+# still refuses any field outside the declared set, so that a caller that skipped
+# the validator cannot ingest more than the score ("only the score leaves").
+# Value checks (clear e-mail address, date, score range) stay in the validator:
+# ingestion must run it first.
+CHAMPS_RAPPORT = ("version_schema", "entete", "depot", "globale")
+CHAMPS_ENTETE_RAPPORT = ("version_detecteur", "mesure_le", "machine")
+
+
+def cle_rapport(rapport):
+    """(machine, depot) identity key of a remote report; ValueError if either is missing."""
+    if not isinstance(rapport, dict):
+        raise ValueError("rapport: objet attendu")
+    entete = rapport.get("entete")
+    machine = entete.get("machine") if isinstance(entete, dict) else None
+    depot = rapport.get("depot")
+    if not (isinstance(machine, str) and machine.strip()):
+        raise ValueError("rapport sans identité de machine (entete.machine)")
+    if not (isinstance(depot, str) and depot.strip()):
+        raise ValueError("rapport sans dépôt (depot)")
+    return (machine, depot)
+
+
+def charger_rapports(rapports):
+    """{(machine, depot): rapport}; a duplicate key is refused, never overwritten.
+
+    A report carrying a field outside the declared schema is refused (ValueError).
+    """
+    charges = {}
+    for r in rapports:
+        cle = cle_rapport(r)
+        if set(r) - set(CHAMPS_RAPPORT) or set(r["entete"]) - set(CHAMPS_ENTETE_RAPPORT):
+            raise ValueError("rapport avec un champ non déclaré (schéma : note seule)")
+        if cle in charges:
+            raise ValueError(f"rapport en double pour la machine {cle[0]} et le dépôt {cle[1]}")
+        charges[cle] = r
+    return charges

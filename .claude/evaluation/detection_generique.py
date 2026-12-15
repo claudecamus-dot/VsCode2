@@ -28,6 +28,7 @@ import os
 import re
 import subprocess
 import sys
+from typing import Any
 
 PROFONDEUR_MAX = 6
 MAX_FICHIERS = 20000
@@ -61,7 +62,7 @@ SEUIL_DOC_ABSENT = 0.1  # estimated threshold, not a published one
 SEUIL_US = 0.5  # « at least half » of the stories / runs: estimated threshold, not a published one
 SEUIL_RYTHME = 3  # commits on the agentic frame in 90 days (estimated threshold)
 
-_CACHE = {}
+_CACHE: dict[tuple, Any] = {}  # (kind, racine) -> cached value of that kind
 
 
 def _exclu(nom):
@@ -107,6 +108,13 @@ def _fichiers_agentic(racine):
         if len(out) >= MAX_FICHIERS:
             break
     return out
+
+
+def _taille(racine, rel):
+    try:
+        return os.path.getsize(os.path.join(racine, rel))
+    except OSError:
+        return 0
 
 
 def _lire(racine, rel, limite=MAX_OCTETS_TEXTE):
@@ -480,7 +488,10 @@ def code_documente(racine, fichiers):
         if not f.endswith(".py") or _est_test(f) or f.startswith("tests/"):
             continue
         try:
-            arbre = ast.parse(_lire(racine, f))
+            # Grammar pinned to 3.11 (the minimum): a file 3.11 cannot parse is
+            # skipped by every interpreter, so the score does not depend on the
+            # Python version (feature_version is best-effort, per the ast docs).
+            arbre = ast.parse(_lire(racine, f), feature_version=(3, 11))
         except (SyntaxError, ValueError):
             continue
         noeuds = list(arbre.body)
@@ -1018,6 +1029,28 @@ def cadre_agentic_versionne(racine, fichiers):
 
 
 # ------------------------------------------------------------------ garde_fous_agentic
+def _reglage_declare_garde_fou(texte):
+    """Vrai si settings.json porte une règle deny OU un crochet NON vide (story 17.2).
+
+    Un `"deny": []` ou `"hooks": {}` vide n'est pas un garde-fou. JSON illisible
+    (commentaires...) : repli sur la présence de la clé, pour ne rien perdre en silence.
+    """
+    try:
+        d = json.loads(texte)
+    except (ValueError, RecursionError):
+        if not isinstance(texte, str) or len(texte) > MAX_OCTETS_TEXTE:
+            return False
+        return bool(re.search(r'"deny"\s*:\s*\[\s*[^\]\s]|"hooks"', texte))
+    if not isinstance(d, dict):
+        return False
+    perms = d.get("permissions")
+    denys = [d.get("deny")] + ([perms.get("deny")] if isinstance(perms, dict) else [])
+    hooks = d.get("hooks")
+    return any(isinstance(x, list) and any(isinstance(r, str) and r.strip() for r in x)
+               for x in denys) or (isinstance(hooks, dict)
+                                   and any(isinstance(v, list) and v for v in hooks.values()))
+
+
 def garde_fous_agentic(racine, fichiers):
     """Garde-fous et réversibilité du travail des agents.
 
@@ -1039,7 +1072,7 @@ def garde_fous_agentic(racine, fichiers):
     """
     sig, fichier = [], ""
     reglage = _lire(racine, ".claude/settings.json")
-    if re.search(r'"(deny|hooks)"', reglage):
+    if _reglage_declare_garde_fou(reglage):
         sig.append("interdictions ou crochets déclarés (.claude/settings.json)")
         fichier = ".claude/settings.json"
     _, _, agentic = _cadre(racine)
@@ -1203,7 +1236,7 @@ def niveau_orchestration(racine, fichiers):
         ("cadre d'instructions", bool(cadre)),
         ("agents définis", any(RE_AGENT_DEF.match(f) for f in agentic)
          or any(RE_AGENT_DEF.match(f) for f in fichiers)),
-        ("orchestrateur déclaré", any("orchestr" in f.lower() for f in tous)),
+        ("orchestrateur déclaré", any("orchestr" in f.lower() and _taille(racine, f) > 0 for f in tous)),
         ("procédures décrites", any(re.search(r"(^|/)playbooks?/|playbook|\.claude/workflows/", f, re.I)
                                     for f in tous)),
         ("journal d'exécution", _journal(racine, fichiers)[0] is not None),
@@ -1237,7 +1270,8 @@ def blocages_traces(racine, fichiers):
         return _res(blocages_traces, "non mesure", ["aucun journal d'exécution"])
     k = sum(1 for r in recs if RE_ECHEC.match(_statut(r)))
     return _res(blocages_traces, "mesure",
-                [f"journal {f} : {len(recs)} exécution(s), {k} en échec"], f, ratio=k / len(recs))
+                [f"journal {f} : {len(recs)} exécution(s), {k} en échec"], f, ratio=k / len(recs),
+                n=len(recs))
 
 
 # ------------------------------------------------------------------ conformite_resultats
@@ -1272,7 +1306,7 @@ def conformite_resultats(racine, fichiers):
     k = sum(1 for n in clos if n == 0)
     ratio = k / len(clos)
     sig = [f"{k}/{len(clos)} exécutions closes livrées du premier coup"] if ratio >= SEUIL_US else []
-    return _res(conformite_resultats, "mesure", sig, f, ratio=ratio)
+    return _res(conformite_resultats, "mesure", sig, f, ratio=ratio, n=len(clos))
 
 
 # ------------------------------------------------------------------ politique_modele_effort
@@ -1306,7 +1340,11 @@ def politique_modele_effort(racine, fichiers):
         for _, v in RE_MODELE.findall(txt):
             valeurs.add(v.lower())
             fichier = fichier or f
-    if len(valeurs) < 2:
+    if len(valeurs) == 1:
+        # une seule valeur déclarée : rien à comparer, pas de politique différenciée
+        return _res(politique_modele_effort, "non mesure",
+                    ["une seule valeur de modèle/effort déclarée : rien à comparer"], fichier)
+    if not valeurs:
         return _res(politique_modele_effort, "mesure", [], fichier)
     sig = [f"{len(valeurs)} modèles/efforts déclarés : " + ", ".join(sorted(valeurs))]
     cout = [f for f in agentic + list(fichiers) if RE_COUT.search(f.rsplit("/", 1)[-1])]

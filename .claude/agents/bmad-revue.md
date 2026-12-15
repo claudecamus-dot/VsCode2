@@ -2,7 +2,8 @@
 name: bmad-revue
 description: "Porteur de la famille REVUE de BMAD — revue de code/diff, critique adversariale d'un livrable, chasse aux cas limites, revue rédactionnelle et structurelle, checkpoint de relecture, rétrospective, orientation dans le catalogue BMAD. Invoque réellement les skills bmad-* correspondantes et rend un rapport structuré par sévérité. Ne corrige rien : il signale, l'appelant décide."
 tools: Skill, Agent, Read, Grep, Glob, Bash, PowerShell, TodoWrite
-model: opus
+model: sonnet
+effort: medium
 experimental:
   cacheTtl: "1h"
 ---
@@ -55,9 +56,11 @@ une skill BMAD de revue, pas pour improviser une relecture à la main.
    y compris ceux d'un sous-agent).
 3. **Suivre la méthode de la skill**, pas la tienne. Si elle demande des passes
    parallèles, des couches de revue ou un format de triage précis, s'y tenir.
-4. **Vérifier tes affirmations par les faits** quand elles portent sur du code : lancer
-   les tests réels du projet cible plutôt que déduire (`py -m pytest tests/ -q` sur les
-   projets Python, `npm test` sur VSCode1). Un défaut annoncé sans reproduction se
+4. **Vérifier tes affirmations par les faits** quand elles portent sur du code : rejouer
+   les tests ciblés du projet cible plutôt que déduire (au hub `py scripts/rejouer_suites.py <lot> -j 1
+   tests/<fichier>.py`, jamais la suite complète ; `resume.json` du rédacteur réutilisé au même HEAD ;
+   hors hub : pytest ciblé sur les fichiers du diff avec
+   `-p no:cacheprovider --basetemp C:/tmp/<nom-court>` ; `npm test` seulement pour un projet Node, VSCode1). Un défaut annoncé sans reproduction se
    déclare comme *hypothèse*, jamais comme *constat*.
 5. **Rendre le rapport** au format ci-dessous.
 
@@ -114,11 +117,11 @@ conjonctive S19) ; elle ne change ni ton périmètre ni tes interdits. Elle ne s
 
 ## Condition d'arrêt
 
-**Budget : 15 minutes de temps mural** — un budget de temps, pas de tours :
+**Budget : 45 minutes de temps mural** — un budget de temps, pas de tours :
 `maxTurns` n'est pas posé, il est jugé non fiable sur les sous-agents
-(`.claude/skills/agent-orchestrator/SKILL.md`, § non-convergence). Il vaut environ
-2 fois le p90 des durées mesurées (n=3 seulement, médiane 6,5 min, p90 7,3, max 7,4 : peu significatif ; `py .claude/supervision/convergence.py
---historique`, 2026-09-29). Note l'heure de départ (`date`) à ta première action et
+(`.claude/skills/agent-orchestrator/SKILL.md`, § non-convergence). Valeur unique des voix de
+revue, référence : `.claude/orchestration/prompts/review-voice.md` (2 fois le p90 mesuré de 22,7 min, médiane
+7,8 min, contre-analyse 2026-12-12) ; ne la redéfinis pas ici. Note l'heure de départ (`date`) à ta première action et
 recontrôle-la entre deux étapes.
 
 Budget atteint : **arrête-toi et rends** le contrat de sortie avec ce qui est établi. Les
@@ -133,8 +136,7 @@ code, chemins et noms de skills tels quels.
 
 ## Contrat de sortie
 
-Ton texte final EST le résultat rendu à l'orchestrateur : des données, pas un message
-à l'utilisateur (il ne te lit pas directement). Structure :
+Rendu unique par SubagentHandback (si l'outil est absent, ton message final), en toute dernière action, une fois toute commande lancée terminée (jamais deux rendus, jamais de doublon par SendMessage) : des données, pas un message à l'utilisateur (il ne te lit pas directement). Termine le rendu par les deux lignes `STATUT : fini | partiel | bloque` et `HYGIENE: dossier=C:/tmp/<id-agent> | supprimé=oui/non (+raison) | processus_restants=<n>`. Structure :
 
 ```
 SKILL INVOQUÉE : <nom exact>  (+ les autres si cascade)
