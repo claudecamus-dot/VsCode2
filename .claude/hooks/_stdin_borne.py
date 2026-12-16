@@ -11,10 +11,16 @@ hook takes its existing fail-open path (revue n3, 2026-09-28).
 """
 from __future__ import annotations
 
+import contextlib
+import datetime
+import json
+import os
 import sys
 import threading
+import time
 
 DELAI_DEFAUT = 15.0  # 5 s refused bursts under load (254/day, 2026-09-30)
+SEUIL_ATTENTE_JOURNAL_S = 2.0  # a payload slower than this is journaled
 
 
 def _lire_borne(lecture, delai):
@@ -52,7 +58,6 @@ def lire_stdin_octets_borne(delai: float = DELAI_DEFAUT, flux=None):
     try:
         if flux is not None:
             return _lire_borne(flux.read, delai)
-        import os
 
         def _fd0():
             morceaux = []
@@ -74,31 +79,53 @@ def armer_chien_de_garde(delai: float = 25.0, code: int = 0) -> None:
     lock). A daemon timer ends the process with ``os._exit(code)`` after ``delai`` s,
     which must stay below the hook's settings.json timeout. Fail-open ``code`` 0 for
     reminders: NEVER use it in a guard (a guard's exit code is its decision)."""
-    try:
-        import os
+    with contextlib.suppress(Exception):  # noqa: BLE001 - never raise from a safety net
 
         def _fin():
-            try:
+            with contextlib.suppress(Exception):  # noqa: BLE001
                 sys.stderr.write(f"hook: duree maximale {delai:g} s atteinte -- fail-open\n")
                 sys.stderr.flush()
-            except Exception:  # noqa: BLE001
-                pass
             os._exit(code)
 
         t = threading.Timer(delai, _fin)
         t.daemon = True
         t.start()
-    except Exception:  # noqa: BLE001 - never raise from a safety net
-        pass
 
 
 def signaler_fail_open(hook: str, delai: float = DELAI_DEFAUT) -> None:
     """One stderr line so a timeout fail-open is never an invisible bypass."""
-    try:
+    with contextlib.suppress(Exception):  # noqa: BLE001
         sys.stderr.write(f"{hook}: stdin non recu en {delai:g} s — fail-open\n")
         sys.stderr.flush()
-    except Exception:  # noqa: BLE001
-        pass
+
+
+def _chemin_journal(hook_file, suffixe):
+    """Path of ``<hooks>/../supervision/refus_stdin<suffixe>.jsonl`` for ``hook_file``
+    (``CLAUDE_REFUS_STDIN_LOG`` redirects it)."""
+    chemin = os.environ.get("CLAUDE_REFUS_STDIN_LOG") or os.path.join(
+        os.path.dirname(os.path.abspath(hook_file)), "..", "supervision",
+        "refus_stdin.jsonl")
+    if suffixe:
+        chemin = os.path.splitext(chemin)[0] + suffixe + ".jsonl"
+    return chemin
+
+
+def _ligne_journal(g, hook_file, champs):
+    """One journal record: timestamp, hook name, active guards, then ``champs``."""
+    ligne = {"ts": datetime.datetime.now(datetime.UTC).isoformat(
+                 timespec="seconds"),
+             "hook": os.path.splitext(os.path.basename(hook_file))[0]}
+    if g.get("_GARDES_ACTIVES") is not None:
+        ligne["gardes"] = list(g["_GARDES_ACTIVES"])
+    ligne.update(champs)
+    return ligne
+
+
+def _delai_effectif(delai):
+    """``CLAUDE_STDIN_DELAI_S`` lowers ``delai``, never raises it; invalid value ignored."""
+    with contextlib.suppress(ValueError):
+        delai = min(delai, float(os.environ.get("CLAUDE_STDIN_DELAI_S", delai)))
+    return delai
 
 
 def lier_stdin(g, hook_file):
@@ -109,36 +136,21 @@ def lier_stdin(g, hook_file):
     ``_refus_prudent``). Returns ``(_stdin_borne, _ecrire_journal_stdin,
     _journal_attente)``. Single source: the 17 hooks no longer carry a copy.
     """
-    import datetime
-    import json
-    import os
-    import time
 
     def _ecrire_journal_stdin(champs, cap=1_000_000, suffixe="", rotation=True):
         """Writer of ``<hooks>/../supervision/refus_stdin<suffixe>.jsonl``
         (``CLAUDE_REFUS_STDIN_LOG`` redirects it, tests). Past ``cap`` the file
         ROTATES to ``<file>.1`` (``rotation=False``: hard stop, dispatcher crash
         lines). Never raises, never changes the exit."""
-        try:
-            chemin = os.environ.get("CLAUDE_REFUS_STDIN_LOG") or os.path.join(
-                os.path.dirname(os.path.abspath(hook_file)), "..", "supervision",
-                "refus_stdin.jsonl")
-            if suffixe:
-                chemin = os.path.splitext(chemin)[0] + suffixe + ".jsonl"
+        with contextlib.suppress(Exception):  # noqa: BLE001
+            chemin = _chemin_journal(hook_file, suffixe)
             if os.path.exists(chemin) and os.path.getsize(chemin) > cap:
                 if not rotation:
                     return
                 os.replace(chemin, chemin + ".1")
-            ligne = {"ts": datetime.datetime.now(datetime.UTC).isoformat(
-                         timespec="seconds"),
-                     "hook": os.path.splitext(os.path.basename(hook_file))[0]}
-            if g.get("_GARDES_ACTIVES") is not None:
-                ligne["gardes"] = list(g["_GARDES_ACTIVES"])
-            ligne.update(champs)
+            ligne = _ligne_journal(g, hook_file, champs)
             with open(chemin, "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(ligne) + "\n")
-        except Exception:  # noqa: BLE001
-            pass
 
     def _journal_attente(attente, delai):
         """Payload that arrived after > 2 s: one line in ``refus_stdin_attente.jsonl``."""
@@ -148,16 +160,13 @@ def lier_stdin(g, hook_file):
     def _stdin_borne(delai=15.0):
         """Bounded stdin read: the payload, or None on timeout/error. A hook may set
         ``_FLUX_STDIN``; ``CLAUDE_STDIN_DELAI_S`` lowers the bound, never raises it."""
-        try:
-            delai = min(delai, float(os.environ.get("CLAUDE_STDIN_DELAI_S", delai)))
-        except ValueError:
-            pass
+        delai = _delai_effectif(delai)
         g["_DELAI_S"] = delai
         t0 = time.monotonic()
         v = lire_stdin_borne(delai, g.get("_FLUX_STDIN"))
         attente = round(time.monotonic() - t0, 3)
         g["_ATTENTE_S"] = attente
-        if v is not None and attente > 2.0:
+        if v is not None and attente > SEUIL_ATTENTE_JOURNAL_S:
             # via the hook's global so a test may monkeypatch it, as before
             g.get("_journal_attente", _journal_attente)(attente, delai)
         return v
