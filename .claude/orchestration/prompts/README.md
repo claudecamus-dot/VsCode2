@@ -39,7 +39,8 @@ Rules:
   (strict, story 29.4) refuses a brief rendered without it.
 - Review voices (`review-voice.md`): the ONE literal budget of the folder is its line `BUDGET : 45 min`
   (2 x measured p90 22.7 min); `bmad-revue.md` points to it, never restates it. Route voices to the
-  `bmad-revue` agent (`subagent_type`), not `general-purpose` (18 % against 34 % over budget).
+  `bmad-revue` agent (`subagent_type: bmad-revue`, mandatory: `instancier_brief` refuses the brief without it), not
+  `general-purpose` (over 45 min: 3.8 % against 12.1 %; replay `py scripts/mesure_voix_revue.py`).
 - Brief wording rules enforced by hooks (`PERIMETRE ECRIT:` paths only, `EXCLUS:` on its own line, non-modification
   directive + source in the same paragraph, relayed reports last) are written in `parallel-common.md`.
 - `{{max_tool_calls}}`: the size ceiling of the brief, in tool calls (line

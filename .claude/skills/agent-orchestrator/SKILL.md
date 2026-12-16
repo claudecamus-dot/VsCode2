@@ -20,8 +20,8 @@ Détail de chaque section, à lire quand elle s'applique :
 [salles](references/salles.md) · [journal](references/journal.md) ·
 [rag précédent](references/commandes-et-routage.md).
 
-<!-- SOCLE-PROVENANCE: socle : be9ead40 du 2026-12-15 -->
-> **Socle généré** — tout ce qui suit `## Méthode` vient du hub de supervision (`be9ead40`, 2026-12-15) et sera **réécrit** à la prochaine propagation.
+<!-- SOCLE-PROVENANCE: socle : dccb6842 du 2026-12-16 -->
+> **Socle généré** — tout ce qui suit `## Méthode` vient du hub de supervision (`dccb6842`, 2026-12-16) et sera **réécrit** à la prochaine propagation.
 > Le chapitre « Portée sur ce projet » ci-dessous, lui, n'est jamais réécrit : c'est le travail local.
 
 ## Portée sur ce projet
@@ -179,7 +179,7 @@ l'utilisateur : l'orchestrateur peut **proposer** une bascule (`/model`), jamais
 | Modèle | Pour | Exemple |
 | --- | --- | --- |
 | Sonnet | Défaut de tout sous-agent : fan-out mécanique (recherches, extraction, inventaires), exploration de code, implémentation standard, revue T1 | 4 × Explore sur des questions factuelles ; general-purpose sur une feature bornée |
-| Opus / Fable | Structurant : architecture, plan complexe, revue adversariale, trois voix de revue T2, arbitrage | Plan, revue de conception |
+| Opus / Fable | Structurant : architecture, plan complexe, revue adversariale, trois voix de revue T2 (porteur `bmad-revue`, model opus à l'appel), arbitrage | Plan, revue de conception |
 
 Haiku n'est plus routé (2026-10-03, agents maison : Sonnet low le 2026-12-09). Décision n°6, table modèle × effort, `effort` passé à
 l'appel Agent : [détail](references/regles-detaillees.md) § « Routage modèle × effort ».

@@ -623,6 +623,19 @@ class SlotsInvalides(ValueError):
         super().__init__(f"template {os.path.basename(str(gabarit))}: " + "; ".join(parties))
 
 
+GABARIT_VOIX_REVUE = "review-voice.md"
+TYPE_VOIX_REVUE = "subagent_type: bmad-revue"
+
+
+class RoutageInvalide(ValueError):
+    """A review-voice brief rendered without ``subagent_type: bmad-revue``: without a type the Agent
+    call falls back on general-purpose (measured worse on duration, tokens and budget overruns)."""
+
+    def __init__(self, gabarit):
+        super().__init__(f"template {os.path.basename(str(gabarit))}: rendered brief lacks "
+                         f"`{TYPE_VOIX_REVUE}` (review voices must be launched with bmad-revue)")
+
+
 def _slots_du_texte(texte):
     """Slots of a template text in order of first appearance, duplicates dropped."""
     return list(dict.fromkeys(m.group(1) for m in _SLOT.finditer(texte)))
@@ -657,7 +670,10 @@ def instancier_brief(gabarit, slots, ref, cwd=None):
     valeurs = {k: str(v) for k, v in slots.items()}
     if "claims" in declares:
         valeurs["claims"] = claims_depuis_git(ref, cwd)
-    return _SLOT.sub(lambda m: valeurs[m.group(1)], texte)
+    rendu = _SLOT.sub(lambda m: valeurs[m.group(1)], texte)
+    if os.path.basename(str(gabarit)) == GABARIT_VOIX_REVUE and TYPE_VOIX_REVUE not in rendu:
+        raise RoutageInvalide(gabarit)
+    return rendu
 
 
 def lire_durees(chemin):

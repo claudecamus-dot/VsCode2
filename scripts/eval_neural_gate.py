@@ -45,6 +45,7 @@ MARGE = 0.05                   # quality non-regression margin, fixed BEFORE the
 DERIVE_MAX = 0.15              # max cumulative |weight - reference| vs the reference version v1 (choice)
 PLANCHER = 0.05                # floor of each weight: no criterion can be extinguished (choice)
 MAX_CANDIDATS = 100_000
+TOLERANCE_SOMME = 1e-6         # tolerance on the sum of the weights being 1
 MOTIFS = ("preuve_qualite_manquante", "cout_partiel", "provenance_douteuse", "version_agent_inconnue",
           "probabilite_ou_version_politique_absente")
 VERSIONS_INCONNUES = ("", "inconnue", "unknown", "?", "none", "null")
@@ -71,32 +72,48 @@ def _projet(run):
     return _norm_proj(run.get("project_id", "hub"))
 
 
+def _motif_qualite_cout(run):
+    """Discard motif on quality proof or cost coverage, else None."""
+    # quality proof: a failure is its own evidence; a success needs the 8.20 acceptance proof
+    res = run.get("resultat")
+    if not (res in ("echec", "partiel") or (res == "succes" and optimiseur.est_succes(run))):
+        return "preuve_qualite_manquante"
+    if run.get("cout_couverture") != "complet" or ns._entier(run.get("tokens")) is None:
+        return "cout_partiel"
+    return None
+
+
+def _motif_provenance_version(run, trace):
+    """Discard motif on provenance or agent version, else None."""
+    rid = _ident(run.get("run_id"))
+    if (rid is None or trace.get("run_id") != rid or _projet(run) is None
+            or type(run.get("ts")) is not str or not run["ts"]):
+        return "provenance_douteuse"
+    v = _ident(run.get("agent_version"), 64)
+    if v is None or v.casefold() in VERSIONS_INCONNUES:
+        return "version_agent_inconnue"
+    return None
+
+
+def _politique_ok(trace):
+    """True when the trace carries a usable probability and a policy version."""
+    p = trace.get("chosen_action_prob")
+    try:
+        ok_p = (type(p) in (int, float) and math.isfinite(p) and 0 < p <= 1)
+    except OverflowError:     # huge int: not a usable probability
+        ok_p = False
+    return ok_p and _ident(trace.get("policy_version"), 64) is not None
+
+
 def juger_candidat(run, trace):
     """(True, None) or (False, motif) - one motif per discard case (AC14.6.1, AC14.6.6). Never raises."""
     try:
         if type(run) is not dict or type(trace) is not dict:
             return False, "provenance_douteuse"
-        # quality proof: a failure is its own evidence; a success needs the 8.20 acceptance proof
-        res = run.get("resultat")
-        if not (res in ("echec", "partiel") or (res == "succes" and optimiseur.est_succes(run))):
-            return False, "preuve_qualite_manquante"
-        if run.get("cout_couverture") != "complet" or ns._entier(run.get("tokens")) is None:
-            return False, "cout_partiel"
-        rid = _ident(run.get("run_id"))
-        if (rid is None or trace.get("run_id") != rid or _projet(run) is None
-                or type(run.get("ts")) is not str or not run["ts"]):
-            return False, "provenance_douteuse"
-        v = _ident(run.get("agent_version"), 64)
-        if v is None or v.casefold() in VERSIONS_INCONNUES:
-            return False, "version_agent_inconnue"
-        p = trace.get("chosen_action_prob")
-        try:
-            ok_p = (type(p) in (int, float) and math.isfinite(p) and 0 < p <= 1)
-        except OverflowError:     # huge int: not a usable probability
-            ok_p = False
-        if not ok_p or _ident(trace.get("policy_version"), 64) is None:
-            return False, "probabilite_ou_version_politique_absente"
-        return True, None
+        motif = _motif_qualite_cout(run) or _motif_provenance_version(run, trace)
+        if motif is None and not _politique_ok(trace):
+            motif = "probabilite_ou_version_politique_absente"
+        return motif is None, motif
     except Exception:  # noqa: BLE001
         return False, "provenance_douteuse"
 
@@ -196,7 +213,7 @@ def bornes_cumulees(reference, nouvelle, courante=None):
         sn, sr = nouvelle["routage"]["seuils"], reference["routage"]["seuils"]
         if set(pn) != set(pr) or set(sn) != set(sr) or not _tous_finis(pn, sn):
             return ["cles_ou_valeurs_invalides"]
-        if abs(sum(pn.values()) - 1.0) > 1e-6:
+        if abs(sum(pn.values()) - 1.0) > TOLERANCE_SOMME:
             echecs.append("poids_non_normalises")
         if any(v < PLANCHER - 1e-9 for v in pn.values()):
             echecs.append("plancher_poids")

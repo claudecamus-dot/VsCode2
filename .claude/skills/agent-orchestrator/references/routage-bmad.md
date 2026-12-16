@@ -197,7 +197,7 @@ donc pas de sauter l'étape :
 
 1. **Invoquer la skill inline** (outil `Skill`) — le travail est fait, et l'invocation
    est comptée exactement pareil par l'étage 1.
-2. Si l'isolement du contexte est vraiment nécessaire, dispatcher `general-purpose` avec
+2. Si l'isolement du contexte est vraiment nécessaire, dispatcher `general-purpose` (**sauf pour une voix de revue : `bmad-revue` est le véhicule unique, voir le catalogue — si `bmad-revue` est inadressable, étape 1 inline, jamais `general-purpose`**) avec
    le contenu du mandat du porteur en brief, **et les interdits recopiés explicitement**
    (un `general-purpose` a tous les outils : les garde-fous structurels du porteur —
    par exemple l'absence de `Write`/`Edit` du superviseur — deviennent de simples

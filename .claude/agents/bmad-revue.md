@@ -1,6 +1,6 @@
 ---
 name: bmad-revue
-description: "Porteur de la famille REVUE de BMAD — revue de code/diff, critique adversariale d'un livrable, chasse aux cas limites, revue rédactionnelle et structurelle, checkpoint de relecture, rétrospective, orientation dans le catalogue BMAD. Invoque réellement les skills bmad-* correspondantes et rend un rapport structuré par sévérité. Ne corrige rien : il signale, l'appelant décide."
+description: "Véhicule par défaut et unique des voix de revue T1/T2 (T2 : model opus à l'appel) ; general-purpose n'est plus un véhicule de revue. Porteur de la famille REVUE de BMAD — revue de code/diff, critique adversariale d'un livrable, chasse aux cas limites, revue rédactionnelle et structurelle, checkpoint de relecture, rétrospective, orientation dans le catalogue BMAD. Invoque réellement les skills bmad-* correspondantes et rend un rapport structuré par sévérité. Ne corrige rien : il signale, l'appelant décide."
 tools: Skill, Agent, Read, Grep, Glob, Bash, PowerShell, TodoWrite
 model: sonnet
 effort: medium

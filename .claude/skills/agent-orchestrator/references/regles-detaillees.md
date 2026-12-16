@@ -491,8 +491,8 @@ garde, hook, canon ou kit »). Le nombre de voix suit le risque du diff, pas sa 
 | Palier | Périmètre du diff | Voix |
 | --- | --- | --- |
 | **T0** | tests et textes (`docs/`, registres) | aucune voix (revue finale de l'auteur + suites vertes) |
-| **T1** | hook ordinaire, source du kit (skill, sous-agent, playbook, prompt), script | une voix (relecteur à contexte vierge, modèle différent de l'auteur) |
-| **T2** | hook de garde `guard_*`, `settings.json`, dispatcher, propagation flotte, porte de fusion (`livrer_lot.py`) | trois voix |
+| **T1** | hook ordinaire, source du kit (skill, sous-agent, playbook, prompt), script | une voix (relecteur à contexte vierge, modèle différent de l'auteur), type `bmad-revue` |
+| **T2** | hook de garde `guard_*`, `settings.json`, dispatcher, propagation flotte, porte de fusion (`livrer_lot.py`) | trois voix, type `bmad-revue` + `model: opus` à l'appel |
 
 **Palier = nature du diff, pas l'étiquette de la story ni la proportion de texte** : un lot est T1 (UNE voix) SEULEMENT si son diff ne touche AUCUN fichier T2. TOUT changement d'un fichier T2 (`guard_*`, `settings.json`, dispatcher, fichiers de propagation flotte, porte de fusion) impose T2, trois voix, quelle que soit la part de texte du diff ; un lot de texte pur hors T2 (ADR, lignes de statut, docs, commentaires) est T1 même si sa story est étiquetée T2.
 Classement des constats : chaque voix classe un constat `DEFAUT` (à corriger dans le lot) ou `BACKLOG` (écrit au rapport, aucun changement dans le lot) ; seuls les DEFAUT passent à l'unique passe de correction, les BACKLOG ne sont jamais re-relus.
@@ -598,17 +598,25 @@ tant que l'essai qui la tranche n'est pas arbitré. Le modèle d'un agent éping
 | Lecture, recherche, plan simple | Sonnet low | documenté + mesuré | F § 3 (low « such as subagents ») ; F § 4 : plan Sonnet low 0,16 $, 12,4 min (n = 11) |
 | Opérations mécaniques (fusion, porte, archive) | Sonnet low, ou un script à 0 jeton | documenté | F § 3 et § 5 (Sonnet n = 1 : coût non mesuré) |
 | Analyse, diagnostic | Sonnet medium, brief amélioré | mesuré | F § 4 : 20 diagnostics sur 27 sur Opus ; règle du hub du 2026-10-04 (pas d'Opus en diagnostic) |
-| Revue T1 (1 voix) | Sonnet medium (`bmad-revue`, `model: sonnet`), `effort` passé à l'appel | mesuré + hypothèse | F § 4 (coût, 2,27 → 0,91 $) ; qualité : essai A, story 28.46 |
+| Revue T1 (1 voix) | `bmad-revue` (pin Sonnet medium), JAMAIS `general-purpose` | mesuré + hypothèse | F § 4 (coût, 2,27 → 0,91 $) ; qualité : essai A, story 28.46 ; routage : `py scripts/mesure_voix_revue.py` (2026-12-16) |
 | Exécution, implémentation standard | Sonnet low | documenté | décision utilisateur 2026-12-09 ; F § 3 (low « such as subagents ») |
-| Revue T2 (3 voix) | deux voix Opus medium, une voix adverse Opus high | documenté + hypothèse | F § 3 (high quand « verification matters ») ; qualité : essai A, story 28.46 |
+| Revue T2 (3 voix) | `bmad-revue` + `model: opus` passé à l'appel (surcharge le pin sonnet) : deux voix Opus medium, une voix adverse Opus high | documenté + hypothèse | F § 3 (high quand « verification matters ») ; qualité : essai A, story 28.46 ; `modele_resolu` claude-opus-5-5 vérifié sur 7 lancements T2 |
 | Conducteur de story | Sonnet xhigh, `effort: xhigh` dans `conducteur-story.md` (`model: sonnet`) | documenté + mesuré | F § 3 (xhigh « over 30 minutes ») ; F § 4 : médiane 45 min, n = 12, mesuré sur Opus, non causal ; xhigh sur Sonnet : non vérifié |
 
 **Effort épinglé.** Frontmatter `effort:` : `conducteur-story` xhigh, `bmad-revue` medium,
 `agent-supervisor` medium, `hygiene-machine` low, `scribe` low, `veille-agentic` low (F § 5, « Mise en œuvre minimale » ; les trois derniers : décision du 2026-12-09, ex-haiku) ; `tests/test_routage_modele_effort.py`
 vérifie présence, valeur et lisibilité YAML des frontmatters.
 
-**Voix general-purpose.** Passer `model` et `effort` dans l'appel Agent de chaque voix general-purpose
-(revue, diagnostic, lecture), aux valeurs de la ligne ci-dessus : sans `model`, la voix hérite du
+**Routage des voix de revue (décision utilisateur « garder le meilleur et améliorer le routage », 2026-12-16).**
+`bmad-revue` est le véhicule unique des voix T1 et T2 ; le type d'agent est obligatoire dans l'appel (sans type, l'appel
+retombe sur `general-purpose`, 264 lancements « (defaut) ») et `rejouer_suites.instancier_brief` refuse un brief
+`review-voice` sans `subagent_type: bmad-revue`. Mesure rejouable (`py scripts/mesure_voix_revue.py`, lancements depuis
+le 2026-11-01, bmad-revue contre general-purpose) : durée médiane 9,1 contre 16,7 min ; tokens médians 609 k contre
+1 271 k ; dépassement de 45 min 3,8 % contre 12,1 % ; en T2, 1,3 % contre 25,8 %. Ne PAS ajouter Write/Edit aux
+`tools` de `bmad-revue` (Bash/PowerShell suffisent pour écrire le rapport ; l'interdit « ne corrige rien » reste protégé).
+
+**Voix general-purpose.** Hors revue : écriture et correction (fix-pass) et tâches sans porteur dédié (diagnostic,
+lecture). Passer `model` et `effort` dans l'appel Agent de chaque voix general-purpose, aux valeurs de la ligne ci-dessus : sans `model`, la voix hérite du
 modèle de la session (428 sous-agents sur 545 sur Opus, F § 4) ; sans `effort`, l'effort hérite du réglage de la
 session (doc sub-agents, F § 3 ; le paramètre de l'appel l'emporte sur le frontmatter). Hors périmètre :
 `CLAUDE_CODE_SUBAGENT_MODEL` et `CLAUDE_CODE_SUBAGENT_EFFORT` touchent `settings.json` (arbitrage T2

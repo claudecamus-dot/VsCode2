@@ -40,6 +40,23 @@ bytes (no PDF-reading dependency) and assert it equals the exported slide count 
 this catches a `.pptx` that python-pptx parses without error but that no engine
 would actually open cleanly (repris de VSCode1/export/ppt-toolkit.md §6, 2026-09-02).
 
+## Step 1pre — One-line content + form control from a generator (0 token)
+
+```bash
+py .claude/skills/pptx-verify/scripts/controle_deck.py deck.pptx [--baseline b.json] [--strict] [--avertir] [--json [out.json]]
+```
+```python
+sys.path.insert(0, ".claude/skills/pptx-verify/scripts")   # at the end of generation
+from controle_deck import controler_deck                   # controler_deck(chemin, baseline=None, strict=False, avertir=False) -> dict
+r = controler_deck("deck.pptx"); sys.exit(r["code"])       # r: bloquants / avertissements / infos / densite / integrite / non_couvert
+```
+Chains slide_lint on the extracted text (FOND) with forme_check + densite_deck + integrite_pptx (FORME).
+Exit 0 ok, 1 blocking finding (any fond finding after baseline, integrity problem, objective form defects
+HORS_SLIDE / IMAGE_DEFORMEE / SLIDE_VIDE / PLACEHOLDER_VIDE / CORPS_VIDE / GABARIT_RESIDUEL / MARQUEUR_DE_TRAVAIL;
+with `--strict` every form warning), 2 usage error. `--avertir` lists everything but exits 0 (introduction mode; pair
+with `--baseline`, then harden). **It does NOT cover the real render**: Step 2 (render + read the images) stays
+mandatory and the output says so. Needs the sibling `slide-text-polish` skill (same `.claude/skills/`).
+
 ## Step 1bis — Form check (warning only, 0 token)
 
 ```bash
@@ -85,7 +102,7 @@ py .claude/skills/pptx-verify/scripts/motifs_deck.py deck.pptx --meme-gabarit 3 
 ## Step 1quinquies — Render guard and selective render (0 token)
 
 - `py .claude/skills/pptx-verify/scripts/garde_rendu.py deck.pptx --mini-police 10 [--strict] [--baseline f.json]`: exit 1 on off-slide shape or text overflow; warns on overlap, contrast < 4.5, small font, hidden slides; output capped at 20 lines + total.
-- `py .claude/skills/pptx-verify/scripts/rendu_slide.py deck.pptx 7 13 [--dossier=D] [--dpi=80]`: PNG of the listed slide numbers only (PowerPoint COM when installed, LibreOffice as fallback; `RENDU_MOTEUR=libreoffice` forces the fallback) (hidden slides keep their number); reading the PNGs is the token cost: read only the touched slides, dpi 80; exit 2 on an unknown rank; one full render stays mandatory before delivery.
+- `py .claude/skills/pptx-verify/scripts/rendu_slide.py deck.pptx 7 13 [--dossier=D] [--dpi=80]`: PNG of the listed slide numbers only (PowerPoint COM when installed, LibreOffice as fallback; `--moteur=libreoffice` or `RENDU_MOTEUR=libreoffice` = LibreOffice only, never COM, the behaviour of the former LibreOffice-only copies; `--moteur=com` = COM only, no fallback, exit 3 on failure; the flag beats the variable) (hidden slides keep their number); reading the PNGs is the token cost: read only the touched slides, dpi 80; exit 2 on an unknown rank; one full render stays mandatory before delivery.
 - `py tests/test_garde_livrable_baseline.py --regenerer`: freezes known guard defects in `tests/baselines/*.json` (helper `tests/garde_baseline.py`); the test fails on a NEW defect and on a vanished entry (debt paid: remove it); keys carry no slide number (code, shape, text hash), so inserting a slide does not shift the debt.
 - `forme_check_seuils.json` keeps its provisional thresholds; the hub decks' distribution is recorded in its `observation` block only (not a verdict).
 

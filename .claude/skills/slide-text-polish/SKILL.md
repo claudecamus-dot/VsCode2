@@ -48,6 +48,18 @@ import sys; sys.path.insert(0, ".claude/skills/slide-text-polish/scripts")
 from slide_lint import lint_deck, format_findings
 print(format_findings(lint_deck(slides)))   # slides = list of {title, bullets}
 ```
+**Directly on a `.pptx`** (extension detected; text extracted by `scripts/extraire_pptx_vers_json.py`:
+title placeholder + paragraphs, groups and tables included, notes excluded):
+```bash
+py .claude/skills/slide-text-polish/scripts/slide_lint.py deck.pptx                     # exit 1 on findings
+py .claude/skills/slide-text-polish/scripts/slide_lint.py deck.pptx --ecrire-baseline b.json   # record known findings
+py .claude/skills/slide-text-polish/scripts/slide_lint.py deck.pptx --baseline b.json --avertir # list, exit 0
+```
+`--baseline` ignores findings already known (key = code + message), `--avertir` lists them but exits 0:
+introduce the lint on an existing deck in warning mode, then harden by dropping the baseline.
+**One line from a generator** (fond + forme together, before the real render):
+`py .claude/skills/pptx-verify/scripts/controle_deck.py deck.pptx` (see pptx-verify, Step 1pre).
+
 Codes: `WEAK_TITLE`, `LONG_BULLET`, `TOO_MANY`, `FILLER`, `MIXED_PUNCT`,
 `ABBREV`, `DUP_LEAD`. Exit code is non-zero when anything is flagged (usable in CI).
 

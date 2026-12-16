@@ -89,6 +89,15 @@ présents mais invalides : refus qui liste les valeurs permises (`verifier_gabar
 | `correlation_voix` | `{n_voix ≥ 2, reponses_fausses_identiques ≥ 0, paires_fausses ≥ 0, methode non vide}` | Corrélation d'erreurs entre voix d'un comité (taux d'accord quand les deux sont fausses, cf. Kim et al., ICML 2025) ; `reponses_fausses_identiques` ≤ `paires_fausses` |
 | `debut` | ISO 8601 | Début du run, À POSER AU LANCEMENT du run (un `debut` tardif rate des agents et sous-compte) : avec `session_id`, permet le remplissage AUTOMATIQUE de `tokens` et `duree_s` depuis les 20 dernières lignes de `usage.jsonl`. `tokens` ADDITIONNE toutes les lignes de la session dans la fenêtre `[debut, maintenant]`, y compris celles d'un autre run de la même session. Rien n'est écrit si un agent de la fenêtre est `async_launched` (sans coût) ou si la fenêtre ne remonte pas au début : « non mesuré » plutôt qu'une valeur fausse |
 
+**Imputation des reprises (`journal_strict`, hub, à l'append ; `--solde`/`--rattrapage` exclus).**
+Un run avec `reprises` > 0 doit porter ses reprises sur les étapes reprises : champ `agent` (texte)
++ entier `reprises` >= 0 sur chaque étape, et la SOMME de ces entiers doit égaler `reprises` du run.
+Une reprise qui ne revient à aucun agent se déclare au niveau du run : `reprises_non_imputables_declarees`
+(entier >= 0), compté dans la somme, sans inventer d'agent. `reprises` (run et étapes) mal typé
+(texte, flottant, booléen, négatif, null) ou somme différente : refus en strict, avertissement ailleurs.
+Absent ou 0 reste valide. Exemple : `py .claude/orchestration/log_run.py '{"demande": "...", "reprises": 3, "plan": [{"etape": "lot 1", "agent": "general-purpose", "reprises": 2}], "reprises_non_imputables_declarees": 1, ...}'`.
+`trou_catalogue.nom` est un nom nu (ni chemin ni nom générique), sinon refus.
+
 Les seuils du lot 2 (0,9 ; 2 familles ; 3 tâches par famille ; 4 runs résolus pour la
 tendance ; fenêtre de 10 salles ; 5 séances) sont des estimations non mesurées. La tendance « tokens par run résolu »
 (1re moitié contre 2de moitié des runs d'une cellule) s'affiche dans

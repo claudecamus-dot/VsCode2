@@ -16,6 +16,7 @@ WEAK_TITLE    the title is a bare label, not a claim the audience can take away
 DUP_LEAD      several bullets start with the same word (no parallel variety)
 """
 import re
+import sys
 
 MAX_BULLET_CHARS = 200
 MAX_BULLETS = 6
@@ -108,9 +109,88 @@ def format_findings(findings):
     return "\n".join(f"  slide {i} [{code}] {msg}" for i, code, msg in findings)
 
 
-if __name__ == "__main__":
-    import json, sys
-    data = json.load(open(sys.argv[1], encoding="utf-8"))
-    f = lint_deck(data)
+def lint_pptx(chemin):
+    """Findings d'un .pptx (extraction puis lint_deck) ; numeros de slide a partir de 1."""
+    import os
+    import sys as _sys
+    _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from extraire_pptx_vers_json import extraire
+    return [(i + 1, c, m) for i, c, m in lint_deck(extraire(chemin))]
+
+
+def filtrer_baseline(findings, baseline):
+    """Retire les constats deja connus (cle = code + message, independante du rang de slide)."""
+    connus = {(c, m) for c, m in baseline}
+    return [f for f in findings if (f[1], f[2]) not in connus]
+
+
+def charger_baseline(chemin):
+    import json
+    with open(chemin, encoding="utf-8") as f:
+        data = json.load(f)
+    return [(c, m) for _, c, m in (data.get("constats") if isinstance(data, dict) else data)]
+
+
+def ecrire_baseline(chemin, findings):
+    import json
+    with open(chemin, "w", encoding="utf-8") as f:
+        json.dump({"constats": [list(x) for x in findings]}, f, ensure_ascii=False, indent=2)
+
+
+def main(argv=None):
+    import json
+    import sys
+    argv = sys.argv[1:] if argv is None else argv
+    for flux in (sys.stdout, sys.stderr):
+        try:
+            flux.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    chemin, baseline, ecrire, avertir = None, None, None, False
+    it = iter(argv)
+    for a in it:
+        if a == "--avertir":
+            avertir = True
+        elif a in ("--baseline", "--ecrire-baseline"):
+            v = next(it, None)
+            if v is None:
+                print(f"slide_lint : {a} attend un fichier.", file=sys.stderr)
+                return 2
+            if a == "--baseline":
+                baseline = v
+            else:
+                ecrire = v
+        elif a.startswith("-") or chemin is not None:
+            print("usage : slide_lint.py (deck.json|deck.pptx) [--baseline f] [--ecrire-baseline f] [--avertir]",
+                  file=sys.stderr)
+            return 2
+        else:
+            chemin = a
+    if chemin is None:
+        print("usage : slide_lint.py (deck.json|deck.pptx) [--baseline f] [--ecrire-baseline f] [--avertir]",
+              file=sys.stderr)
+        return 2
+    try:
+        if chemin.lower().endswith(".pptx"):
+            f = lint_pptx(chemin)
+        else:
+            with open(chemin, encoding="utf-8") as fh:
+                f = lint_deck(json.load(fh))
+        if baseline:
+            f = filtrer_baseline(f, charger_baseline(baseline))
+    except (OSError, ValueError, ImportError) as exc:
+        print(f"slide_lint : lecture impossible ({exc}).", file=sys.stderr)
+        return 2
+    if ecrire:
+        ecrire_baseline(ecrire, f)
+        print(f"baseline ecrite : {ecrire} ({len(f)} constat(s))")
+        return 0
     print(format_findings(f))
-    sys.exit(1 if f else 0)
+    if f and avertir:
+        print("MODE AVERTISSEMENT : constats listes, code de sortie 0.")
+        return 0
+    return 1 if f else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

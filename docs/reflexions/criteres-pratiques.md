@@ -39,17 +39,81 @@ performance de livraison (déploiement fréquent, lead time court, faible taux d
 
 | Aucune étape de vérification en CI ne se termine par `\|\| true` ni `continue-on-error: true` — **sauf** si une garde du dépôt barre vraiment à sa place | ⬜ (mesurable à froid par grep sur `.github/workflows/*.yml` — **non outillé dans le scan ce jour** : le critère brut donnerait un faux positif sur VSCode4 et sur le hub, où le `\|\| true` est délibérément informatif et adossé à `tests/test_lint_baseline.py`. Un détecteur honnête doit croiser les deux, il reste à écrire. Adopté le 2026-09-19) |
 | Tout workflow qui lance des tests publie un artefact d'exécution (`actions/upload-artifact` + `if-no-files-found: error`) — un vert sans artefact publié compte comme non exécuté | ⬜ (mesurable à froid par grep sur `.github/workflows/*.yml` — non outillé ce jour. Mesuré le 2026-09-19 : **0 occurrence sur les 8 dépôts** ; appliqué au hub le jour même, donc 1/8 désormais) |
-| Baseline de lint versionnée qui barre dans les DEUX SENS (hausse = régression, baisse = dette payée non inscrite) | ✅ au hub et sur VSCode4 (`tests/test_lint_baseline.py`) — ⬜ ailleurs, et **non mesuré par le scan** : c'est la présence d'un test nommé, pas une propriété du dépôt. Porté de VSCode4 au hub le 2026-09-19 |
+| Baseline de lint versionnée qui barre dans les DEUX SENS (hausse = régression, baisse = dette payée non inscrite) | ✅ au hub (`tests/test_lint_baseline.py`), sur VSCode4 (`tests/test_lint_baseline.py`) et sur Vscode7-CAT (`app/tests/test_lint_baseline.py`, hausse et baisse barrées) — ⬜ sur VSCode3 (seulement `tests/test_lint_perimetre.py`, qui garde le périmètre de ruff, pas un compte) et sur Vscode8 (seulement `tests/test_lint_charte.py`, lint de charte PowerPoint, pas ruff) ; relevé le 2026-11-21 par `Test-Path` et `Glob` `**/*lint*` sur les trois dépôts (story 24.8) ; ⬜ ailleurs, et **non mesuré par le scan** : c'est la présence d'un test nommé, pas une propriété du dépôt. Porté de VSCode4 au hub le 2026-09-19 |
 | Famille `PT` (flake8-pytest-style) dans le `select` ruff | ⬜ (mesurable à froid — lecture de `[tool.ruff.lint].select` dans chaque `pyproject.toml` ; **non outillé** : adoption scopée au hub, les 3 autres `pyproject.toml` n'ont pas été touchés. Portée honnête : **aucune** règle PT n'attrape nos gardes vertes par construction, qui sont sémantiques ; PT couvre la classe triviale, pas la nôtre) |
 | Filet de sécurité atteint depuis un point d'entrée réel (`vulture --min-confidence 100`, whitelist **générée** depuis `settings.json`) | ⬜ — **délibérément non outillé** : instruction faite au hub le 2026-09-19 (VSCode2 étant occupé), taux de faux positifs mesuré **5/9 = 56 %** à `--min-confidence 60`, et **0 remontée** à `--min-confidence 100` (donc 0 % de FP mais 0 % d'utilité comme gate). Un critère à 56 % de bruit ne se câble pas ; l'outil reste utile **à la main**, il a trouvé le jour même 2 vraies morts dans `canon/log_run.py` |
 | Configuration par variables d'environnement, jamais en dur dans le code (Twelve-Factor, facteur III) — la séparation configuration / secrets est ce qui compte | ⬜ **non outillée** : un grep à froid de motifs (`localhost:`, `http://`, chemins absolus) produirait des faux positifs en nombre, la trouvaille le dit elle-même. Adopté le 2026-09-26. **Action proposée NON appliquée** : retirer les `.env.dev`/`.env.preprod`/`.env.prod` de VSCode1 — ils y sont versionnés **à dessein** (`app/.gitignore` l. 15-29 : paramétrage sans secret, secrets dans des `.env.*.local` ignorés, `.env.example` présent, garde-fou `scripts/test-env-sans-secret.js` dans `npm test`) : c'est déjà la séparation configuration / secrets |
 | Petits changements : commits sous 400 lignes changées (Google eng-practices, « Small CLs ») | ✅ `commits_hors_gabarit()` (`git log --numstat` sur les 20 derniers commits, seuil > 400 lignes ajoutées + supprimées), affiché dans Pratiques + rules, hors notation. **Mesuré le 2026-09-26 : 1 à 3 commits hors gabarit sur 20 dans chacun des 8 dépôts.** Étape `decoupage-atomique` ajoutée au playbook `evolution-flotte` ; seuil documenté dans les `conventions.md` de VSCode1 (`b8c2d6e`), VSCode2 (`47aaed7`), VSCode3 (`2a31808`), VSCode4 (`a671774`) |
-| Typage statique : `[tool.mypy]` ou `[tool.pyright]` avec une cible non vide | ✅ `typage_statique()` (lecture de `pyproject.toml`), affiché, hors notation. **Mesuré le 2026-09-26 : 0/8 avant, 1/8 après** (le hub : `[tool.mypy]` sur `scripts/` et `.claude/dispositif/canon/`, `ignore_missing_imports`, **pas une gate** — première passe `py -m mypy` : 48 erreurs dans 5 fichiers, non corrigées). VSCode4 reste à évaluer |
+| Typage statique : `[tool.mypy]` ou `[tool.pyright]` avec une cible non vide | ✅ `typage_statique()` (lecture de `pyproject.toml`), affiché, hors notation. **Mesuré le 2026-09-26 : 0/8 avant, 1/8 après** (le hub : `[tool.mypy]` sur `scripts/` et `.claude/dispositif/canon/`, `ignore_missing_imports`, **pas une gate** — première passe `py -m mypy` le 2026-09-26 : 48 erreurs dans 5 fichiers ; **re-mesuré le 2026-11-21 : 169 erreurs dans 38 fichiers** (`py -3.14 -m mypy`, mypy 2.3.1, 142 fichiers vérifiés), non corrigées — la baseline versionnée qui fait foi est celle de la story 24.3 (`tests/test_mypy_baseline.py`), pas ce chiffre recopié). VSCode4 reste à évaluer |
 
 **Écarts à outiller** : fraîcheur des dépendances (épinglage + versions vulnérables
 connues), temps de lead (commit→livrable). *La détection trunk-based figurait encore ici
 alors qu'elle est outillée depuis le 2026-07-30 — retiré le 2026-08-31 : ce document se
 contredisait à deux lignes d'intervalle.*
+
+### Lire les constats SonarQube for IDE (story 24.7, essai du 2026-11-21)
+
+SonarQube for IDE v6.4.0 (extension `SonarSource.sonarlint-vscode`) est installé dans
+VS Code depuis le 2026-11-21, en **mode autonome** (aucun mode connecté) et télémétrie
+coupée (`sonarlint.disableTelemetry: true` dans les réglages utilisateur). L'agent
+n'installe ni ne configure rien : c'est un outil de **lecture humaine**, hors CI et hors
+porte. Le câblage CI (ruff, mypy, pip-audit) reste bloqué jusqu'au 2026-12-01 (AC24.7.1).
+Source : [documentation SonarQube for VS Code](https://docs.sonarsource.com/sonarqube-for-vs-code/),
+pages *Investigating issues* et *Rules and languages*, lues le 2026-11-21.
+
+- **Où lire les constats.** Soulignés dans l'éditeur (vagues pour *Warning* et
+  *Information*) ; dans le panneau **PROBLEMS** (un clic mène à la ligne) pour les
+  fichiers ouverts ; tous dans le panneau **SONARQUBE**. Sélectionner un constat ouvre
+  la vue *SonarQube Rule Description*. Python est analysé d'office (« Supported out of
+  the box ») ; la détection de flux de données Python exige le mode connecté, donc
+  absente ici. Le libellé de source affiché dans PROBLEMS (« sonarqube » selon
+  l'installation) : **non vérifié** dans la documentation.
+- **Comparer à ruff.** Sur le **même fichier**, lancer `py -m ruff check <fichier>` et
+  rapprocher les constats **par thème** (complexité, sécurité, simplification, bogue
+  probable), pas par identifiant : les règles Sonar (`python:Sxxxx`) n'ont pas de table
+  de correspondance avec ruff (**non vérifié** qu'il en existe une). Thèmes ruff à
+  confronter : profil strict visé par les stories 24.2 et suivantes — `C90`, `S` (hors
+  `S603`/`S607`), `PL`, `SIM`, `B`, `UP` ; le `select` versionné ce jour dans
+  `pyproject.toml` vaut `F, I, UP, B, PT`. Un constat Sonar dont le thème est couvert
+  par une famille ruff active n'est pas un écart.
+- **Signaler un constat absent de ruff.** Noter fichier, ligne, clé de règle Sonar et
+  thème, vérifier qu'aucune famille ruff active ne l'attrape, puis l'inscrire comme
+  finding via `py .claude/supervision/write_diagnostic.py --fusionner '<json>'` —
+  **jamais** par édition manuelle de `diagnostic.json`. Désactiver une règle bruyante se
+  fait dans la vue **SONARQUBE SETUP > RULES** (documentée) ; la clé JSON
+  `sonarlint.rules` : **non vérifiée** dans la documentation.
+
+#### Table de correspondance Sonar vers ruff (story 28.58, 2026-12-08)
+
+Décision du 2026-12-04 : options A + B (à l'IDE) + C, pas D. Les règles « couvertes » sont dans
+`select` de `pyproject.toml` (un test le vérifie) et gelées sous la baseline comptée de
+`tests/test_lint_baseline.py`. Mesure : `py -m ruff check . --select <règle> --statistics`
+(ruff 0.17.6) ; les règles ruff sont vérifiées au même endroit que les anciennes (CI et porte de push).
+
+| Sonar | ruff | Statut | Commande de mesure ou raison |
+| --- | --- | --- | --- |
+| S5754 | BLE001 | couverte | `py -m ruff check . --select BLE001 --statistics` (161) |
+| S9409 | PERF401 | couverte | `py -m ruff check . --select PERF401 --statistics` (134) |
+| S1542 | N802 | couverte | `py -m ruff check . --select N802 --statistics` (70) |
+| S7494 | C401 | couverte | `py -m ruff check . --select C401 --statistics` (3) |
+| S1940 | SIM201 | couverte | `py -m ruff check . --select SIM201 --statistics` (1) |
+| S3776 | C901 | approchée | `py -m ruff check . --select C901 --statistics` (cyclomatique, seuil 10, et non cognitive) |
+| S9454 | FURB113 | sans équivalent | FURB113 est en préversion, non acceptée (`--preview --select FURB113`, 149) ; avis IDE |
+| S3923 | RUF034 | sans équivalent | rapprochement non vérifié ; `--preview --select RUF034` : 0 point, hors `select`, avis IDE |
+| S5713 | aucune | sans équivalent | correspondance ruff non établie ; avis IDE |
+| S7504 | C414 | sans équivalent | rapprochement non vérifié ; `--select C414` : 0 point, hors `select`, avis IDE |
+| S1192 | aucune | sans équivalent | pas de règle ruff ; avis IDE (option B) |
+| S3358 | aucune | sans équivalent | pas de règle ruff ; avis IDE (option B) |
+| S3415 | aucune | sans équivalent | pas de règle ruff ; avis IDE (option B) |
+| S6659 | aucune | sans équivalent | pas de règle ruff ; avis IDE (option B) |
+| S8786 | aucune | sans équivalent | expression régulière super-linéaire, pas de règle ruff ; avis IDE (option B) |
+| S9073 | PT018 | écartée | PT018 est dans `ignore` depuis le 2026-09-19 : éclater `assert a and b` perd le message d'assertion unique des gardes (`--select PT018 --config "lint.ignore=[]"` : 3 895) |
+| S7632 | aucune | écartée | vise la forme `# noqa: CODE  justification` ; la justification en ligne du `noqa` est une pratique délibérée du hub |
+
+**Éteindre S9073 et S7632 dans SonarLint (poste, `.vscode/` n'étant pas versionné).** Vue
+**SONARQUBE SETUP > RULES**, chercher `python:S9073` puis `python:S7632`, les désactiver.
+Forme équivalente dans les réglages utilisateur : `"sonarlint.rules": {"python:S9073": {"level": "off"}, "python:S7632": {"level": "off"}}`
+(clé `sonarlint.rules` : non vérifiée dans la documentation, voir plus haut ; la vue RULES fait foi).
 
 ## 2. Pratiques de test — référentiels : pyramide de tests + ISO/IEC 25010
 
@@ -70,6 +134,85 @@ RÉELS sur le livrable) + les caractéristiques qualité ISO 25010 comme axes de
 | **Inventaire de routes figé** : un test rapide gèle la surface publique (méthode, chemin) du serveur ; rouge si une route disparaît ou apparaît sans mise à jour consciente | ⬜ — non mesuré par le scan (présence d'un test nommé, pas une propriété lue à froid). Présent sur VSCode2 (`tests/test_route_inventory.py`, `app.openapi()`) et au hub depuis le 2026-09-28 (`tests/test_serve_wiki_routes.py`, serveur `http.server` réel sur port éphémère). Source : finding `flotte:inventaire-de-routes-fige-a-generaliser` |
 
 | Garde-fou livré avec son test → **mutation de sa propre source**, au moins un mutant tué, documenté dans le commit | ⬜ — **non outillable par le scan, et c'est définitif** : la mutation exige une EXÉCUTION, aucune lecture à froid ne peut la constater. Critère de **revue** : inscrit comme étape de la skill `revue-increment` (§ 3) le 2026-09-19, relisible après coup par le marqueur « mutant tué » dans les notes de run. Motif : 4 gardes vertes et contournables le 2026-09-09, 6 gardes vertes par construction le 2026-09-19 |
+
+**Couverture du hub (story 24.4) — dernière mesure du 2026-12-13 : PARTIELLE 89,30 % (lot L0, ci-dessous) ; mesures du 2026-11-26 : 37 %, puis 45 % avec le lot 4.**
+Méthode : `tests/test_*.py` triés (674 fichiers) en 14 lots contigus de 49 fichiers, chacun lancé depuis le
+worktree par `COVERAGE_FILE=… py -m pytest <fichiers> -q -p no:cacheprovider --cov=scripts
+--cov=.claude/dispositif/canon --cov-append --cov-report= --basetemp C:/tmp/cov244/bt<N>`, puis
+`py -m coverage combine` et `py -m coverage report` → `TOTAL 40938 lignes, 25705 non couvertes, 37 %`.
+Seuls les lots 1 à 3 sont allés au bout (`test_accents_rendu_wiki.py` → `test_directives_supervision.py`,
+147/674 fichiers) : 3 305 passés, 26 échoués, 97 sautés, 7 xfail. Temps mesurés, en série : lot 1 = 23 min 42 s,
+lot 2 = 28 min 39 s, lot 3 = 24 min 42 s. Les lots 3, 4 et 5 lancés à 4 en parallèle ont dépassé
+25 min à environ 30 % (machine saturée, pas de gain), donc ils ont été arrêtés. **Non couverts par la mesure** : lots 4 à 14
+(`test_dispatch_agent_edit.py` → `test_write_diagnostic_passe_sans_constat.py`, 527 fichiers). Ce 37 % est donc
+un plancher, pas comparable au 75 % du 2026-09-01.
+**Mise à jour du 2026-11-26 soir : lot 4 ajouté → PARTIELLE : 45 %** (lots 1 à 4, 196/674 fichiers,
+`test_dispatch_agent_edit.py` → `test_file_activations.py`). Lot 4 lancé seul depuis le worktree `C:/tmp/w60-244`
+avec la même commande (`COVERAGE_FILE=C:/tmp/s244c/cov.b4 … --basetemp C:/tmp/s244c/bt4`, liste tirée de
+`C:/tmp/cov244/batches.json["4"]`) : 1 388 passés, 7 échoués, en 54 min 54 s (machine chargée par 5 autres lots).
+Fusion des données lots 1-3 (chemins `C:\tmp\w41-244\` remappés vers le worktree, script `C:/tmp/s244c/merge.py`,
+`CoverageData.update(map_path=…)`) puis `py -m coverage report --data-file=C:/tmp/s244c/all.cov` →
+`TOTAL 41478 lignes, 22837 non couvertes, 45 %`. Lots 5 à 14 (478 fichiers) non mesurés. Échecs du lot 4 :
+`test_encodage_des_sous_processus.py::test_aucun_mode_texte_sans_encodage_explicite` (dont `log_run.py`,
+`candidats_lib.py`, `generes.py`, `verdict_conducteur.py`), `test_entretien_poste.py::test_ac5_mutant_liste_blanche_elargie_est_tue`,
+`test_export_agentic.py::TestDerive::test_export_genere_est_a_jour`. Échecs des lots 1-3 : `test_agent_orchestrator_consentement.py::test_taille_skill_dans_le_plafond`,
+`test_agent_orchestrator_taille.py::test_skill_taille_et_liens` (×2, hub + export), `test_backlog_epics.py`
+(`test_chaque_story_a_une_entree_epics_reel`, `test_cli_json_sur_fichier_reel`),
+`test_blog_decisions.py::test_decision_applied_in_article[4fc322c3-…]`,
+`test_check_flotte.py::TestSocleAJourNEstPasUneDerive::test_la_skill_propagee_est_reconnue_a_jour_partout`,
+`test_chiffres_mesures.py::TestLeBlocEstRegenere::test_les_fins_de_ligne_sont_preservees`,
+`test_cloture_lot_cablage.py::test_skill_points_to_the_closing_step_within_size_budget`,
+`test_convergence_relancer_correctif2.py` (6 tests), `test_convergence_relancer_robuste.py` (9 tests),
+`test_deck_dispositif_chiffres_story_1516.py::test_committed_deck_is_single_dated_file_and_python_count_matches_disk`,
+`test_derive_bloquante_et_carte.py::test_carte_json_publiee_est_a_jour`.
+
+**Mise à jour du 2026-12-13 (lot L0, story 24.4) — PARTIELLE : 89,30 %, contre 70,94 % avant le lot.**
+Mesure refaite sur le worktree détaché `C:/tmp/w-cov` (main @ `fd520bc7`), avec `.claude/hooks` en plus de `scripts` et du
+canon (`C:/tmp/cov/l0.coveragerc` : `source` = `scripts`, `.claude/dispositif/canon`, `.claude/hooks`) et les sous-processus
+tracés par `COVERAGE_PROCESS_START` + `sitecustomize` (`coverage.process_startup()`, dossier `C:/tmp/cov/pth`). Chaque job :
+`py -m coverage run --rcfile=C:/tmp/cov/l0.coveragerc -m pytest tests/<fichiers> -q -p no:cacheprovider --basetemp …`
+(`-m "not slow"` pour les lots) avec `COVERAGE_FILE=C:/tmp/cov/jobs/<job>/.coverage`, piloté par `C:/tmp/cov/driver_l0.py`
+sur 2 flux : 34 lots « sub » (`C:/tmp/cov/jobs/sub01` à `sub34` : fichiers non lents qui lancent un sous-processus, 10 par
+lot) et 127 jobs d'un fichier lent. « Avant » = 59 lots de 15 fichiers `-m "not slow"` sans traçage des sous-processus (`C:/tmp/cov/base.cov`, environ
+70 min en mur d'après `C:/tmp/cov/stream0.log` et `stream1.log`). Chiffre : `py C:/tmp/cov/analyse_l0.py`, rejoué le
+2026-12-13 sur une copie aux sorties redirigées (`C:/tmp/s-244/analyse_l0_copie.py`, sortie identique à
+`C:/tmp/cov/analyse_out.txt` hors en-tête) → `TOTAL 71639 lignes, 7663 manquantes, 89,30 %`. Par ensemble : `scripts/`
+202 fichiers 90,9 % (76,0 % avant), canon 7 fichiers 88,4 % (79,0 %), hooks 46 fichiers 83,3 % (47,7 %) ; **hors hooks,
+périmètre de la commande de l'AC24.4.1 : 90,67 % (76,25 % avant)**, par `py -I C:/tmp/s-244/part_scripts_canon.py`.
+Tests : 59 lots non lents, 17 341 passés et 12 échoués ; jobs lents, 6 696 passés, 117 échoués et 5 en erreur
+(`py -I C:/tmp/s-244/compte_tests.py`, somme des dernières lignes de synthèse).
+**Réserves, donc PARTIELLE** :
+1. Lents : 125 des 127 fichiers mesurés. `test_rejouer_suites.py` et `test_tmp_lot_s152.py` n'ont jamais tourné (arrêt par
+   `C:/tmp/cov/STOP`) ; `test_export_agentic.py` a fini sur un Timeout pytest (`rc=1`, 308 s dans `l0-stream1.log`), donc
+   compté mesuré mais incomplet.
+2. Deux fichiers restent à 0 % : `scripts/figs_art8.py` (92 lignes) et `scripts/pptx_props.py` (38 lignes).
+3. Suite non verte : un test qui échoue contribue quand même ses lignes. Les 117 échecs lents sont surtout
+   `test_guard_destructive_arbre_travail` (104) et `test_guard_service` (9), vus sous couverture et non classés (artefact
+   d'environnement ou réel). Le classement des rouges des lots non lents est dans `C:/tmp/cov/rapport-L0.md` partie A (8 tests
+   corrigés par 4 commits sur la branche `s-covfix`, non fusionnée).
+4. Fusion : `C:/tmp/cov/analyse_out.txt` indique « 160 parts » puis « Combined 149 files, skipped 11 » ; les 11 parts écartées ne sont pas expliquées ni identifiées par ce lot (non investigué : l'écart peut retirer des lignes de la mesure).
+5. Périmètre de test différent de la CI : la mesure combine `-m "not slow"` (59 lots) et des jobs lents, alors que `ci.yml` (ligne 126) lance `-m "not etat_reel"` ; les ensembles de tests ne sont donc pas les mêmes et 89,30 % n'est pas le chiffre que verrait la CI.
+6. Mesuré sur `fd520bc7`, pas sur le HEAD de main du jour ; les numéros de ligne sont ceux de ce commit.
+7. Non comparable au 45 % du 2026-11-26 (plancher, lots 1-4 sur 14) ni au 75 % du 2026-09-01 (autre périmètre, autre méthode).
+8. L'AC24.4.1 n'est pas tenu à la lettre : `py -m pytest tests/ -q --cov=scripts --cov=.claude/dispositif/canon` n'a pas
+   tourné d'un bloc (`rejouer_suites.py` et `file_nonreg.py` forcent `--no-cov`), et la suite n'était pas verte.
+Plus grosses manquantes : `scan_transcripts.py` 371, `scan_projets.py` 368, `point_du_jour.py` 184, `log_run.py` 177 lignes.
+Les outils de mesure vivent sous `C:/tmp/cov` (non versionnés) : à reprendre dans le dépôt avant toute mesure suivante.
+
+**Plan diff-cover (rien n'est branché, à relire ; relu contre l'état réel le 2026-12-13).** Point d'appel : le job `test` de
+`.github/workflows/ci.yml`. Il produit déjà `coverage.xml` (étape « Tests (pytest + couverture) » avec
+`--cov-report=xml:coverage.xml`, puis « Verifier que coverage.xml existe ») et clone l'historique complet
+(`fetch-depth: 0`) ; l'ancienne condition « une fois `--no-cov` retiré d'un runner » est donc périmée (`grep -n "no-cov"
+.github/workflows/ci.yml` : aucune occurrence). Étape proposée juste après : `diff-cover coverage.xml
+--compare-branch=origin/main --fail-under=80` (seuil proposé : 80 % des lignes modifiées, le même que la porte « code
+neuf » de `docs/sonarqube-porte-80.md`). Limite : le `coverage.xml` de la CI ne couvre que `scripts` et
+`.claude/dispositif/canon` (`--cov=` de la ligne de test), pas `.claude/hooks` ; les lignes modifiées d'un hook
+échapperaient au contrôle tant que `--cov=.claude/hooks` n'y est pas ajouté, et les hooks sont surtout testés en
+sous-processus, invisibles de `coverage.py` sans `COVERAGE_PROCESS_START` (absent de `ci.yml`, `grep` vide). Porte de push locale écartée : un lot de 49
+fichiers prend 24 à 29 min sous couverture (mesure du 2026-11-26) et la mesure du 2026-12-13 a duré environ 70 min en mur
+pour les seuls 59 lots non lents, hors fichiers lents (`test_entretien_poste.py` 31 min 49 s, `test_livrer_lot.py` 19 min
+34 s dans les journaux de flux). `diff-cover` n'est pas installé sur le poste (revérifié le 2026-12-13 par
+`py -c "import diff_cover"` → `ModuleNotFoundError`). Rien n'est ajouté ici : ni dépendance, ni étape de workflow.
 
 **Écarts à outiller** : part unitaire/intégration/e2e (forme de la pyramide), couverture
 du chemin critique identifié par projet, tendance de couverture (snapshots).
@@ -214,7 +357,7 @@ bougent vite, d'où l'alimentation continue par le volet 2 de `veille-agentic`).
 | Veille 2026-10-20, n°12 : tout `claude -p` du dispositif déclare ses outils autorisés ; aucun événement ne porte plus de 12 hooks prompt/agent | ⬜ adopté le 2026-10-20, écart ouvert : 0 hook prompt/agent sur la flotte (max 6 hooks command par événement) ; au hub, un seul des `claude -p` de `scripts/serve_wiki.py` déclare `--tools` (l.955), les autres lancent des skills sans liste d'outils. Correctif à arbitrer. Prérequis fork par défaut : ≥ 2.1.302. Source : changelog Claude Code (doc officielle) — **mis à jour le 2026-10-20** : ✅ les 9 `claude -p` de `serve_wiki.py` déclarent `--tools` (commit da3d27dd, test `tests/test_serve_wiki_claude_tools.py`) ; **exception arbitrée** : `valider` et `adopter` (avec `--dangerously-skip-permissions`) déclarent `--tools default`, les borner casserait l'application sur d'autres dépôts |
 | Veille 2026-10-20, n°1 : part des tokens d'entrée des sous-agents issue de sorties d'outils déjà lues, mesurée à froid avant tout filtrage | ✅ mesuré le 2026-10-20 : médiane **2,8 %** (0,1-6,3 %) sur 10 transcripts de sous-agents, seuils fixés avant (< 10 % écarter, ≥ 25 % essai) → **pas de filtrage** ; `py scripts/mesure_redondance_sousagents.py` (commit 3c818163). Source : AgentDiet, FSE 2026 (relu par les pairs, statut non revérifié — DOI en 403) ; le chiffre publié n'est pas repris |
 | Veille 2026-10-20, n°3 : signaler les briefs de sous-agent qui recopient le contexte parent, et ne durcir le hook de taille que si la recopie coûte des reprises | ⬜ outillé le 2026-10-20, **non démontré** : 0 % de recopie sur 24 briefs, aucun groupe comparable ; seuil fixé avant (≥ 30 % de lignes recopiées, +0,3 reprise/run, ≥ 10 briefs par groupe) ; `py scripts/mesure_recopie_briefs.py -n 300` pour élargir (commit f14b9a93). Source : PerspectiveGap, arXiv 2606.08878, préprint non relu |
-| Veille 2026-10-20, n°5 : réglages `idleCompaction` / `autoCompactWindow` déclarés ou écartés avec raison, par projet | ⬜ adopté le 2026-10-20 : non déclarés sur la flotte (`grep autoCompact` sur les settings) ; poste en 2.1.263, réglage absent avant 2.1.296. La règle « /compact dès ~40 % » du hub reste valable (session principale, pas sous-agents). Activation : décision utilisateur après mesure sur session longue. Source : changelog Claude Code (doc officielle) |
+| Veille 2026-10-20, n°5 : réglages `idleCompaction` / `autoCompactWindow` déclarés ou écartés avec raison, par projet | ⬜ adopté le 2026-10-20 : non déclarés sur la flotte (`grep autoCompact` sur les settings) ; poste en 2.1.263, réglage absent avant 2.1.296. Hub : activé le 2026-11-22 sur décision utilisateur (arbitrage `hub:auto-compact-2026-11-22`) : `autoCompactWindow` à 400000, abaissé à **250000** le 2026-11-27 sur demande utilisateur (source : clé `autoCompactWindow` de `.claude/settings.json`), consignes de conservation par le hook PreCompact `consignes_compaction.py` ; au-delà de 250k tokens, le hook `rappel_rotation_session.py` signale que l'auto-compaction n'a pas eu lieu (filet de sécurité). Les sous-agents héritent de cette fenêtre (doc Claude Code sub-agents, « Auto-compaction ») : effet de bord en arbitrage. `idleCompaction` non déclaré. Reste de la flotte : non déclaré, décision par projet. Source : changelog Claude Code (doc officielle) |
 | Veille 2026-10-20, n°6 : chaque CLAUDE.md contient une section de commandes exécutables et une liste de limites (grep des titres) | ✅ adopté le 2026-10-20, appliqué le 2026-10-21 : 6/8 conformes au titre ; les 2 écarts sont corrigés — hub : section « Commandes » ajoutée en restant à 149 lignes (commit 3ac1b55d), VSCode : commande du test unique et section « Limites » (commit 4d8ecf7, poussé). Source : GitHub Blog (éditeur, non relu) |
 | Veille 2026-10-20, n°13 : chaque agent qui délègue déclare la liste fermée des sous-agents qu'il peut lancer ; la profondeur de chaînage est bornée | ✅ liste fermée constatée : seuls `agent-supervisor` et `bmad-revue` portent l'outil `Agent` (`grep -n '^tools:' .claude/agents/*.md`). ⬜ profondeur : non mesurée, et la borne n'est **pas** dans la source citée. Source : docs Mistral Agents API (handoffs) |
 
