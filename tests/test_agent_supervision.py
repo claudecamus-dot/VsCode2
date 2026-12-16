@@ -748,8 +748,8 @@ def test_prudence_deterministe_sur_echecs_repetes_et_trous_catalogue(tmp_path):
     ])
     (tmp_path / "runs.jsonl").write_text(
         echec + echec
-        + _run_line(notes="resolution: creation relecteur-pptx")
-        + _run_line(notes="blocage puis resolution: creation relecteur-pptx"),
+        + _run_line(resultat="partiel", notes="resolution: creation relecteur-pptx")
+        + _run_line(resultat="partiel", notes="blocage puis resolution: creation relecteur-pptx"),
         encoding="utf-8",
     )
     _run(tmp_path)
