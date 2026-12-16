@@ -206,7 +206,7 @@ def test_routing_hints_croisent_usage_et_runs(tmp_path):
     (tmp_path / "runs.jsonl").write_text(
         _run_line()
         + _run_line(resultat="echec", reprises=2, plan=[
-            {"etape": "revue", "agent": "Explore", "mode": "parallele", "modele": "haiku"}
+            {"etape": "revue", "agent": "Explore", "mode": "parallele", "modele": "haiku", "reprises": 2}
         ])
         # Run journalisé à la composition du plan, pas encore soldé : compté à
         # part, jamais dans `n` (sinon il ferait chuter le taux de réussite).

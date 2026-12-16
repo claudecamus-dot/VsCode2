@@ -30,12 +30,12 @@ def _playbook_files():
     return sorted(p for p in PLAYBOOKS_DIR.glob("*.md") if p.name != "FORMAT.md")
 
 
-def _log_run(tmp_path, payload, via_stdin=False, bom=False):
+def _log_run(tmp_path, payload, via_stdin=False, bom=False, extra=()):
     env = dict(os.environ, AGENT_ORCHESTRATION_RUNS=str(tmp_path / "runs.jsonl"))
     raw = json.dumps(payload, ensure_ascii=False)
     if bom:  # un pipe PowerShell 5.1 préfixe un BOM UTF-8 au stdin
         raw = "﻿" + raw
-    args = [sys.executable, str(LOG_RUN)] + ([] if via_stdin else [raw])
+    args = [sys.executable, str(LOG_RUN)] + ([] if via_stdin else [raw]) + list(extra)
     return subprocess.run(
         args, input=raw if via_stdin else None,
         env=env, capture_output=True, text=True, timeout=30, encoding="utf-8",
@@ -206,7 +206,7 @@ def test_log_run_refuse_succes_sans_etape_revue_increment(tmp_path):
     # Pas un succes -> passe (on n'exige pas la revue d'un run avorté), et R5
     # l'exige : un run raté doit rester journalisable.
     partiel = dict(base, resultat="partiel")
-    r = _log_run(tmp_path, partiel)
+    r = _log_run(tmp_path, partiel, extra=("--cause-partiel", "budget"))  # cause exigee par le canon du 2026-11-16
     assert r.returncode == 0 and "sans etape terminale" not in r.stdout
     assert len(_lignes_journal(tmp_path)) == 4
 

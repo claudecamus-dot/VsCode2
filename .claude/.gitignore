@@ -6,3 +6,16 @@ supervision/vues.jsonl
 supervision/scan_incidents.jsonl
 supervision/state.json
 gabarits/
+supervision/durees_gardes.jsonl
+supervision/durees_gardes.jsonl.1
+supervision/rotation_state.json
+supervision/rotation_state.json.tmp
+supervision/orphelins_arretes.jsonl
+supervision/orphelins_arretes.jsonl.1
+supervision/orphelins_arretes.jsonl.tentatives
+supervision/orphelins_arretes.jsonl.tentatives.1
+supervision/faucheur_dernier.json
+supervision/faucheur_dernier.json.*.tmp
+supervision/faucheur_depuis.json
+supervision/faucheur_depuis.json.*.tmp
+supervision/faucheur_valide.json

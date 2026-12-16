@@ -1,0 +1,15 @@
+# Shared ruff profile of the fleet - story 24.6 (arbitrage hub:analyses-2026-11-21).
+# Shipped by the kit to .claude/lint/ruff_commun.toml. A target uses it with
+#   [tool.ruff]
+#   extend = ".claude/lint/ruff_commun.toml"
+#   [tool.ruff.lint]
+#   extend-select = [...]   # local stricter rules, kept (AC24.6.3)
+# If the target has ruff.toml or .ruff.toml, put `extend = ".claude/lint/ruff_commun.toml"`
+# THERE at top level instead: that file takes precedence over pyproject.toml.
+# target-version is deliberately not set: each target keeps its own Python floor.
+# Never `select` locally: it would replace the common floor instead of adding to it.
+# pip-audit is run alongside (no ruff setting): `py -m pip_audit`.
+
+[lint]
+# F = pyflakes, I = imports, UP = pyupgrade, B = bugbear (decided minimum).
+select = ["F", "I", "UP", "B"]
