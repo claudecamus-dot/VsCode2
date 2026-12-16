@@ -35,3 +35,36 @@
 {"ts": "2026-11-16T20:04:17+00:00", "hook": "guard_dispatch_pretooluse", "gardes": ["guard_rapport_donnee"], "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 6.173}
 {"ts": "2026-11-16T20:20:32+00:00", "hook": "guard_dispatch_pretooluse", "gardes": ["guard_destructive_git", "warn_verif_before_commit", "guard_service"], "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 2.309}
 {"ts": "2026-11-17T07:37:47+00:00", "hook": "guard_dispatch_pretooluse", "gardes": ["guard_rapport_donnee", "guard_perimetres_actifs"], "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 4.105}
+{"ts": "2026-11-17T19:00:45+00:00", "hook": "orchestrator_gate", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 2.029}
+{"ts": "2026-11-18T13:29:27+00:00", "hook": "orchestrator_gate", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 5.183}
+{"ts": "2026-11-18T13:41:11+00:00", "hook": "orchestrator_gate", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 7.459}
+{"ts": "2026-11-18T13:57:56+00:00", "hook": "guard_dispatch_pretooluse", "gardes": ["guard_destructive_git", "warn_verif_before_commit", "guard_service"], "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 4.101}
+{"ts": "2026-11-18T14:56:34+00:00", "hook": "remind_revue_increment", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 5.839}
+{"ts": "2026-11-18T15:00:36+00:00", "hook": "remind_revue_increment", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 8.574}
+{"ts": "2026-11-18T15:05:47+00:00", "hook": "guard_dispatch_pretooluse", "gardes": ["guard_rapport_donnee", "guard_perimetres_actifs"], "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 4.934}
+{"ts": "2026-11-18T15:34:04+00:00", "hook": "orchestrator_gate", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 2.669}
+{"ts": "2026-11-18T15:47:45+00:00", "hook": "guard_salle_skills", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 5.47}
+{"ts": "2026-11-18T17:30:39+00:00", "hook": "orchestrator_gate", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 2.271}
+{"ts": "2026-11-18T20:28:24+00:00", "hook": "orchestrator_gate", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 4.946}
+{"ts": "2026-11-18T21:54:56+00:00", "hook": "orchestrator_gate", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 2.289}
+{"ts": "2026-11-19T08:57:44+00:00", "hook": "remind_revue_increment", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 2.708}
+{"ts": "2026-12-01T16:31:13+00:00", "hook": "remind_revue_increment", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 9.858}
+{"ts": "2026-12-01T20:41:39+00:00", "hook": "remind_revue_increment", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 2.043}
+{"ts": "2026-12-02T08:40:07+00:00", "hook": "remind_revue_increment", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 8.553}
+{"ts": "2026-12-02T11:18:49+00:00", "hook": "guard_dispatch_pretooluse", "gardes": ["guard_rapport_donnee", "guard_perimetres_actifs"], "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 8.776}
+{"ts": "2026-12-02T11:19:21+00:00", "hook": "guard_stories_avant_dev", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 7.401}
+{"ts": "2026-12-02T11:19:21+00:00", "hook": "guard_salle_skills", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 4.303}
+{"ts": "2026-12-02T11:19:21+00:00", "hook": "guard_stories_avant_dev", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 9.607}
+{"ts": "2026-12-02T11:19:21+00:00", "hook": "guard_salle_skills", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 10.487}
+{"ts": "2026-12-02T11:19:21+00:00", "hook": "guard_stories_avant_dev", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 2.397}
+{"ts": "2026-12-02T11:19:21+00:00", "hook": "guard_salle_skills", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 6.326}
+{"ts": "2026-12-02T11:19:21+00:00", "hook": "guard_salle_skills", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 4.298}
+{"ts": "2026-12-02T11:19:54+00:00", "hook": "guard_dispatch_pretooluse", "gardes": ["guard_destructive_git", "warn_verif_before_commit", "guard_service"], "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 10.963}
+{"ts": "2026-12-02T11:22:16+00:00", "hook": "guard_dispatch_userpromptsubmit", "motif": "attente", "issue": "passe", "delai_s": 10.0, "attente_s": 3.687}
+{"ts": "2026-12-02T11:22:16+00:00", "hook": "provenance_gmah_cible", "motif": "attente", "issue": "passe", "delai_s": 10.0, "attente_s": 2.873}
+{"ts": "2026-12-02T11:45:35+00:00", "hook": "remind_revue_increment", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 6.497}
+{"ts": "2026-12-02T14:38:07+00:00", "hook": "remind_revue_increment", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 2.331}
+{"ts": "2026-12-02T15:15:54+00:00", "hook": "guard_salle_skills", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 4.434}
+{"ts": "2026-12-02T15:15:54+00:00", "hook": "guard_stories_avant_dev", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 6.362}
+{"ts": "2026-12-02T15:17:59+00:00", "hook": "remind_revue_increment", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 12.282}
+{"ts": "2026-12-02T15:46:38+00:00", "hook": "remind_revue_increment", "motif": "attente", "issue": "passe", "delai_s": 15.0, "attente_s": 2.402}

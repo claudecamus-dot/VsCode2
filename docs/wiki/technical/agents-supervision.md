@@ -1,5 +1,5 @@
 ---
-updated: 2026-11-17
+updated: 2026-12-15
 generated-by: .claude/supervision/scan_transcripts.py (superviseur d'agents, étage 1)
 ---
 
@@ -8,29 +8,29 @@ generated-by: .claude/supervision/scan_transcripts.py (superviseur d'agents, ét
 > ⚠️ **Page générée automatiquement** (hook SessionStart → `.claude/supervision/scan_transcripts.py`).
 > **Ne pas éditer à la main** — toute modification serait écrasée au prochain scan.
 
-Dernier scan : 2026-11-17T11:55:12+01:00 · **627 sessions** (transcripts) · **398** invocations de skills · **819** lancements de sous-agents.
+Dernier scan : 2026-12-12T21:51:52+01:00 · **741 sessions** (transcripts) · **458** invocations de skills · **931** lancements de sous-agents.
 
 ## Skills — usage réel
 
 | Skill | Famille | Invocations | Première | Dernière |
 | --- | --- | --- | --- | --- |
-| `bmad-code-review` | BMAD | 119 | 2026-07-20 | 2026-11-17 |
-| `agent-orchestrator` | projet | 67 | 2026-07-17 | 2026-11-16 |
+| `bmad-code-review` | BMAD | 139 | 2026-07-20 | 2026-12-02 |
+| `agent-orchestrator` | projet | 71 | 2026-07-17 | 2026-12-01 |
+| `bmad-review` | BMAD | 63 | 2026-09-15 | 2026-12-02 |
 | `run-dev-server` | projet | 41 | 2026-07-17 | 2026-10-08 |
-| `bmad-review` | BMAD | 31 | 2026-09-15 | 2026-11-17 |
-| `bmad-party-mode` | BMAD | 29 | 2026-09-15 | 2026-10-22 |
+| `bmad-party-mode` | BMAD | 31 | 2026-09-15 | 2026-12-01 |
 | `bmad-review-edge-case-hunter` | BMAD | 26 | 2026-07-20 | 2026-09-07 |
 | `bmad-review-adversarial-general` | BMAD | 19 | 2026-07-20 | 2026-09-07 |
 | `revue-increment` | projet | 17 | 2026-07-18 | 2026-10-07 |
 | `agent-supervisor` | projet | 14 | 2026-07-18 | 2026-09-29 |
 | `pptx-verify` | projet | 12 | 2026-07-18 | 2026-09-29 |
 | `deck-design-library` | projet | 4 | 2026-07-28 | 2026-09-29 |
+| `bmad-create-epics-and-stories` | BMAD | 3 | 2026-11-06 | 2026-12-01 |
 | `veille-agentic` | projet | 3 | 2026-09-08 | 2026-09-28 |
 | `bmad-brainstorming` | BMAD | 2 | 2026-09-16 | 2026-09-16 |
 | `deck-design-review` | projet | 2 | 2026-07-22 | 2026-07-28 |
 | `update-config` | (builtin/session) | 2 | 2026-09-11 | 2026-09-28 |
 | `bmad-advanced-elicitation` | BMAD | 1 | 2026-09-16 | 2026-09-16 |
-| `bmad-create-epics-and-stories` | BMAD | 1 | 2026-11-06 | 2026-11-06 |
 | `bmad-spec` | BMAD | 1 | 2026-09-28 | 2026-09-28 |
 | `bmad-walkthrough` | BMAD | 1 | 2026-09-16 | 2026-09-16 |
 | `code-review` | (builtin/session) | 1 | 2026-09-15 | 2026-09-15 |
@@ -44,12 +44,13 @@ Dernier scan : 2026-11-17T11:55:12+01:00 · **627 sessions** (transcripts) · **
 
 | Sous-agent | Lancements | Premier | Dernier |
 | --- | --- | --- | --- |
-| `general-purpose` | 557 | 2026-07-20 | 2026-11-17 |
-| `bmad-revue` | 120 | 2026-08-31 | 2026-11-17 |
+| `general-purpose` | 639 | 2026-07-20 | 2026-12-02 |
+| `bmad-revue` | 146 | 2026-08-31 | 2026-12-02 |
 | `Explore` | 83 | 2026-07-18 | 2026-11-06 |
-| `(defaut)` | 46 | 2026-07-21 | 2026-10-19 |
+| `(defaut)` | 48 | 2026-07-21 | 2026-11-18 |
 | `agent-supervisor` | 6 | 2026-09-01 | 2026-10-23 |
 | `veille-agentic` | 3 | 2026-09-08 | 2026-09-28 |
+| `web-fetch` | 2 | 2026-12-02 | 2026-12-02 |
 | `Plan` | 1 | 2026-09-25 | 2026-09-25 |
 | `a11y-auditor` | 1 | 2026-09-16 | 2026-09-16 |
 | `design-reviewer` | 1 | 2026-09-16 | 2026-09-16 |
@@ -87,7 +88,7 @@ _Consommés en lisant/exécutant leurs `scripts/`, ou via un sous-agent qui les 
 
 ## TODO agents (constats automatiques)
 
-⚠️ **Mesure incomplète** — 345 transcript(s) sur 627 absent(s) du disque. Un `n=0` ne veut plus dire « jamais invoquée » mais « on ne le voit plus » : les listes ci-dessous sous-estiment l'usage réel. Ne rien désinstaller sur cette base.
+⚠️ **Mesure incomplète** — 741 transcript(s) sur 741 absent(s) du disque. Un `n=0` ne veut plus dire « jamais invoquée » mais « on ne le voit plus » : les listes ci-dessous sous-estiment l'usage réel. Ne rien désinstaller sur cette base.
 
 1. **Désinstaller les shims BMAD dépréciés** (21) : `bmad-checkpoint-preview`, `bmad-create-architecture`, `bmad-create-prd`, `bmad-create-story`, `bmad-dev-auto`, `bmad-dev-story`, `bmad-document-project`, `bmad-domain-research`, `bmad-edit-prd`, `bmad-editorial-review`, `bmad-editorial-review-prose`, `bmad-editorial-review-structure`, `bmad-generate-project-context`, `bmad-market-research`, `bmad-quick-dev`, `bmad-review-adversarial-general`, `bmad-review-edge-case-hunter`, `bmad-review-verification-gap`, `bmad-sprint-status`, `bmad-technical-research`, `bmad-validate-prd` — dépréciés par BMAD dans leur propre `description`, chacun avec son remplaçant ; le seul élagage qui ne repose pas sur notre mesure d'usage.
 2. **Skills projet sans usage** : `agent-securite` — vérifier pertinence et déclencheurs.
@@ -198,7 +199,7 @@ _6 constat(s) de ce diagnostic écarté(s) par un arbitrage — pour en rouvrir 
 
 ## Seuil de qualification — la mesure
 
-Depuis le 2026-09-11 : **1485** demande(s) vue(s) hors commande slash (+ 247 slash), **53** run(s) orchestré(s) journalisé(s) sur la même fenêtre — soit **4 %** des demandes orchestrées.
+Depuis le 2026-09-11 : **1760** demande(s) vue(s) hors commande slash (+ 270 slash), **57** run(s) orchestré(s) journalisé(s) sur la même fenêtre — soit **3 %** des demandes orchestrées.
 _Ce chiffre ne dit pas ce qui AURAIT dû être orchestré : le hook compte, il ne juge pas. Il donne le dénominateur qui manquait pour arbitrer le seuil sur données plutôt que sur habitude._
 
 ---

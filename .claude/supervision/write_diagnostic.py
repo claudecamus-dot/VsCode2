@@ -5,6 +5,11 @@ garantit le schéma que `scan_transcripts.py` consomme (fusion wiki + routing-hi
 
 Usage : py .claude/supervision/write_diagnostic.py '<json>'   (ou JSON sur stdin)
         py .claude/supervision/write_diagnostic.py --fusionner '<json>'
+        py .claude/supervision/write_diagnostic.py --fusionner --depasser-plafond '<json>'
+          (--fusionner refuse d'AUGMENTER le registre au-dela de PLAFOND_FUSION=30
+          constats ; ce drapeau leve le refus, a n'utiliser que sur arbitrage humain)
+        py .claude/supervision/write_diagnostic.py --familles   (lecture seule : constats
+          OUVERTS groupes par famille de cible + doublons probables ; n'ecrit rien)
         py .claude/supervision/write_diagnostic.py --etat   (lecture seule : total, echues,
           par cible ; code 1 si total > MAX_FINDINGS)
   Mode par défaut — REGISTRE À ÉTAT (repris de VSCode2 le 2026-09-12, finding
@@ -159,6 +164,12 @@ STATUTS_PREUVE = ("mesure", "a_verifier", "hypothese")
 # chaque semaine — un rappel qu'on apprend a ignorer, motif deja paye
 # (SEUIL_DERIVE_BLOQUANTE_JOURS dans point_du_jour.py).
 SEUIL_ECHEANCE_FINDING_JOURS = 14
+# Plafond du registre pour les NOUVELLES fusions (--fusionner) : le mode par defaut
+# plafonne a MAX_FINDINGS, la fusion ne plafonnait rien (finding registre-132-constats-
+# sans-arbitrage : 134 constats dont 132 ouverts). Une fusion qui n'AUGMENTE pas le total
+# n'est jamais bloquee (l'existant n'est pas retroactivement refuse).
+PLAFOND_FUSION = 30
+SEUIL_DOUBLON = 0.6  # ratio difflib des titres normalises, au sein d'une meme famille
 
 
 def agents_du_depot(dossier=None) -> list:
@@ -403,6 +414,55 @@ def _etat() -> int:
     return 0
 
 
+def _famille(finding: dict) -> str:
+    """Famille = prefixe de la cible avant `:` (hooks:guard_x -> hooks), sinon la cible."""
+    cible = str(finding.get("cible") or "").strip() or "(sans cible)"
+    return re.split(r"[:/\\]", cible, maxsplit=1)[0] or cible
+
+
+def _doublons_probables(findings: list) -> list:
+    """Paires (i, j) de constats de MEME famille dont la cible est identique ou dont les
+    titres sont proches (difflib). Heuristique de tri pour l'humain, jamais une fusion."""
+    import difflib
+    def norm(f):
+        return re.sub(r"\W+", " ", str(f.get("titre") or "").lower()).strip()
+    paires = []
+    for i in range(len(findings)):
+        for j in range(i + 1, len(findings)):
+            a, b = findings[i], findings[j]
+            if _famille(a) != _famille(b):
+                continue
+            ra = difflib.SequenceMatcher(None, norm(a), norm(b)).ratio()
+            if ra >= SEUIL_DOUBLON or (
+                    str(a.get("cible")) == str(b.get("cible")) and ra >= 0.4):
+                paires.append((i, j))
+    return paires
+
+
+def _familles() -> int:
+    """`--familles` : constats OUVERTS (non fermes par un arbitrage, `_ferme`) groupes par
+    famille + doublons probables. LECTURE SEULE : n'ecrit rien, ne fusionne rien."""
+    anciens, _date, avertissement = _precedent()
+    if avertissement:
+        print(avertissement)
+    arbitrages = _charger_arbitrages()
+    ouverts = [f for f in anciens if not _ferme(f, arbitrages)]
+    print(f"total : {len(anciens)}")
+    print(f"ouverts : {len(ouverts)}")
+    groupes = {}
+    for f in ouverts:
+        groupes.setdefault(_famille(f), []).append(f)
+    dupli = {}
+    for i, j in _doublons_probables(ouverts):
+        dupli.setdefault(_famille(ouverts[i]), []).append((ouverts[i], ouverts[j]))
+    for fam, liste in sorted(groupes.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        print(f"famille {fam} : {len(liste)} ouvert(s), {len(dupli.get(fam, []))} paire(s) "
+              "de doublon probable")
+        for a, b in dupli.get(fam, []):
+            print(f"   ~ {str(a.get('titre'))[:70]} || {str(b.get('titre'))[:70]}")
+    return 0
+
+
 def main(argv) -> int:
     # Console Windows en cp1252 : le JSON arrive/repart toujours en UTF-8.
     for stream in (sys.stdin, sys.stdout):
@@ -410,8 +470,11 @@ def main(argv) -> int:
             stream.reconfigure(encoding="utf-8")
     if "--etat" in argv:
         return _etat()
+    if "--familles" in argv:
+        return _familles()
     fusionner = "--fusionner" in argv
-    positionnels = [a for a in argv if a != "--fusionner"]
+    depasser = "--depasser-plafond" in argv
+    positionnels = [a for a in argv if a not in ("--fusionner", "--depasser-plafond")]
     raw = positionnels[0] if positionnels else sys.stdin.read()
     try:
         diag = json.loads(raw)
@@ -579,6 +642,19 @@ def main(argv) -> int:
                 print(f"  - {f.get('cible', '?')} : {f.get('titre', '?')}")
         sortants = findings
         findings = conserves + findings
+        # Plafond des NOUVELLES fusions : refus seulement si la fusion AUGMENTE le total
+        # ET le depasse. Un registre deja au-dessus ne bloque pas une mise a jour a
+        # effectif constant (pas de rétroactivite). Compte brut : ce mode ne consulte
+        # aucun arbitrage (cf. docstring), donc « ouvert » n'y est pas calculable.
+        if len(findings) > PLAFOND_FUSION and len(findings) > len(anciens) and not depasser:
+            print(f"write_diagnostic (fusion) REFUSEE : {len(findings)} constats apres "
+                  f"fusion > plafond {PLAFOND_FUSION} (registre actuel : {len(anciens)}).")
+            print("  Dette en attente (arbitrer/fermer avant d'ajouter ; "
+                  "--familles les regroupe ; --depasser-plafond pour passer outre) :")
+            for f in conserves:
+                print(f"   - [{f.get('categorie')}] {f.get('cible') or '(sans cible)'} : "
+                      f"{str(f.get('titre'))[:90]} (vu le {f.get('vu_le')})")
+            return 1
         print(f"write_diagnostic (fusion) : {len(conserves)} finding(s) precedent(s) "
               f"conserve(s) tel(s) quel(s), {len(sortants)} ecrit(s) cette passe.")
         reportes = []
