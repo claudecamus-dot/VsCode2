@@ -5,7 +5,7 @@
     "ne_pas_editer": "Fichier GENERE, en lecture seule : une correction faite ici sera ecrasee a la prochaine propagation. La veille s'ecrit AU HUB, ou elle est lue (section 3 du wiki) et arbitree. Une veille lancee depuis ce depot doit y etre remontee.",
     "date": "2026-12-16"
   },
-  "derniere_veille": "2026-12-12T21:53:40+01:00",
+  "derniere_veille": "2026-12-16T14:45:41+01:00",
   "entrees": [
     {
       "titre": "microsoft/hve-core — skill PowerPoint python-pptx pilotée par YAML",
@@ -674,6 +674,105 @@
       "source_referentiel": "Anthropic - Claude Code CHANGELOG",
       "regle_proposee": "Skills du kit : verifier que toute commande shell inline est declarable et que /status ne liste aucun fichier agent/skill/hook casse ni matcher mort.",
       "action_corrective": "Au prochain cycle, relever /status par projet ; evaluer un hook PreSkillShellCommand sur les skills tierces BMAD (arbitrage utilisateur)."
+    },
+    {
+      "titre": "agentskills.io : optimiser les descriptions de skills par taux de declenchement (requetes should-trigger, repetees, seuil 0,5)",
+      "url": "https://agentskills.io/skill-creation/optimizing-descriptions",
+      "type": "pratique",
+      "projets_concernes": [
+        "VScode5",
+        "VSCode",
+        "VSCode1",
+        "VSCode2",
+        "VSCode3"
+      ],
+      "pertinence": "Le brief porte sur des skills qui dorment (bmad-agent-dev jamais utilise). Methode reproductible : jeu de requetes should/should-not trigger, chaque requete rejouee plusieurs fois, taux de declenchement, seuil 0,5. Source communautaire, non confrontee a nos mesures.",
+      "date": "2026-12-16",
+      "statut": "nouveau",
+      "source_referentiel": "agentskills.io - skill-creation / optimizing descriptions (doc communautaire, non provider)",
+      "regle_proposee": "Pour chaque skill dormante, mesurer un taux de declenchement sur un jeu fixe de requetes positives et negatives rejouees n fois, et le consigner (seuil 0,5 propose par la source).",
+      "action_corrective": "Sur les skills a 0 declenchement (dont bmad-agent-dev), constituer 5 requetes positives et 5 negatives, mesurer le taux, reecrire la description en conditions de declenchement si sous le seuil.",
+      "domaine": "agentic"
+    },
+    {
+      "titre": "Session-start hook : declenchement de skills de 15 % a 62 % (billet praticien, 972 runs)",
+      "url": "https://towardsdatascience.com/a-session-start-hook-raised-claude-code-skill-firing-from-15-to-62/",
+      "type": "pratique",
+      "projets_concernes": [
+        "VScode5",
+        "VSCode2"
+      ],
+      "pertinence": "Mesure de levier contre la sous-activation de skills : un hook SessionStart reinjectant la liste des skills a mieux fonctionne que reecrire les descriptions ; aucune requete near-miss n'a declenche sa skill. Un seul auteur, chiffres a reproduire chez nous avant usage.",
+      "date": "2026-12-16",
+      "statut": "nouveau",
+      "source_referentiel": "Towards Data Science, praticien, non relu",
+      "regle_proposee": "Comparer taux de declenchement avec et sans rappel de skills en SessionStart sur un jeu fixe de requetes.",
+      "action_corrective": "Pilote sur un projet : rappel court des skills metier en SessionStart, taux mesure avant/apres.",
+      "domaine": "agentic"
+    },
+    {
+      "titre": "Generation de decks : programme python execute > image bout en bout, self-refinement (SlidesBench arXiv 2501.00912) ; SlideGen (2512.04529) boucle visuelle et metrique de densite",
+      "url": "https://arxiv.org/html/2501.00912v2",
+      "type": "papier",
+      "projets_concernes": [
+        "VSCode2",
+        "VScode5"
+      ],
+      "pertinence": "Appui a la generation par script (0 token) avec controle qualite : SlidesBench trouve que generer un programme python-pptx surpasse la generation image, et que l'auto-affinage aide ; SlideGen ajoute une densite geometrique et 4 axes (esthetique, communication, coherence, clarte). Preprints, resultats obtenus ailleurs, a reproduire sur les decks de la flotte (pptx-verify existe deja).",
+      "date": "2026-12-16",
+      "statut": "nouveau",
+      "revue_par_pairs": "non",
+      "domaine": "agentic"
+    },
+    {
+      "titre": "Lost Between Agents (arXiv 2612.21020, preprint) : CommAudit, derive des consignes entre agents LLM",
+      "url": "https://arxiv.org/abs/2612.21020",
+      "type": "papier",
+      "projets_concernes": [
+        "VScode5",
+        "VSCode2"
+      ],
+      "pertinence": "Preprint cs.MA du 13 dec 2026, non relu. Audit de handoffs sequentiels sur 4 LLM, 3 benchmarks : reparer les contraintes alterees ameliore la precision de l'executeur, et le type de derive le plus frequent n'est pas le plus nuisible (6 cas sur 12). Motive la verification de briefs autoportants de sous-agents ; resultat obtenu ailleurs, non mesure chez nous.",
+      "date": "2026-12-16",
+      "statut": "nouveau",
+      "regle_proposee": "Pour les delegations a un sous-agent, comparer les contraintes du brief a celles reprises dans le rendu (contraintes perdues) sur un echantillon de runs.",
+      "action_corrective": "Au hub : prototyper un controle a froid contraintes-du-brief vs contraintes-du-rendu sur runs.jsonl avant d'en faire un critere ; aucune adoption du chiffre publie.",
+      "revue_par_pairs": "non",
+      "domaine": "agentic"
+    },
+    {
+      "titre": "Lost in Implicit Routing: skill routing collapse at scale (arXiv 2610.18522)",
+      "url": "https://arxiv.org/abs/2610.18522",
+      "type": "papier",
+      "projets_concernes": [
+        "VScode5",
+        "VSCode2",
+        "VSCode3"
+      ],
+      "pertinence": "Preprint (v1, 2026-10-13, non relu). Sur SkillsBench avec 1000 skills non pertinentes ajoutees, le rappel de chargement de skills passe de 73.6 % a 27.4 % et le taux de zero-chargement de 9.3 % a 51.6 % ; la selection explicite garde 73.9 %. Modeles testes non precises sur la page lue. Citation, pas mesure locale. La flotte compte 55 skills au hub : cadre la dormance des skills.",
+      "date": "2026-12-16",
+      "statut": "nouveau",
+      "regle_proposee": "Mesurer a froid le nombre de skills par projet et la longueur cumulee des descriptions chargees au demarrage, et signaler un seuil de dilution ; verifier par un test que chaque skill critique est chargee sur un prompt type.",
+      "action_corrective": "Sur les projets au-dela d'un seuil de skills, preselectionner explicitement (routage par hook ou description resserree) puis mesurer le taux de chargement avant/apres sur la flotte.",
+      "revue_par_pairs": "non",
+      "domaine": "agentic"
+    },
+    {
+      "titre": "OpenAI Agents SDK Running agents: handoff_input_filter, max_turns handler, RunConfig guardrails",
+      "url": "https://openai.github.io/openai-agents-python/running_agents/",
+      "type": "pratique",
+      "projets_concernes": [
+        "VScode5",
+        "VSCode2",
+        "VSCode3"
+      ],
+      "pertinence": "Doc officielle lue le 2026-12-16 : filtre explicite de ce que recoit l'agent apres handoff, MaxTurnsExceeded avec inspection des items avant retry (effets de bord deja executes), garde-fous poses au niveau RunConfig heritee par les agents-outils. Recoupe validation des handoffs et budgets de sous-agents ; pas de budget de sous-agent propre.",
+      "date": "2026-12-16",
+      "statut": "nouveau",
+      "source_referentiel": "OpenAI Agents SDK docs / Running agents",
+      "regle_proposee": "Chaque brief de handoff/sous-agent declare ce qui est transmis (contexte filtre) et une condition d'arret ; le scan verifie la presence d'une section budget/arret dans les mandats .claude/agents.",
+      "action_corrective": "Auditer les mandats d'agents de la flotte sans condition d'arret ni contrat d'entree/sortie et les completer apres arbitrage.",
+      "domaine": "agentic"
     }
   ]
 }
