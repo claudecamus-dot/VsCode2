@@ -4,7 +4,7 @@
 # | garder : la signaler au hub, qui corrige le canon et re-synchronise.
 # | (Depuis le hub : « py .claude/dispositif/sync_dispositif.py » — ce script
 # |  n'est pas déployé, il n'existe pas dans ce dépôt.)
-# | Provenance canon : 43f58537 du 2026-12-16 — permet, au prochain sync, de dire si
+# | Provenance canon : inconnu du 2026-12-17 — permet, au prochain sync, de dire si
 # | une différence vient d'une édition locale ou d'une avance du canon (voir
 # | `determiner_cause` dans sync_dispositif.py au hub).
 # +---------------------------------------------------------------------------
@@ -726,7 +726,7 @@ def _apres(phrase: str, fin: int) -> str:
     return texte[:m.start()] if m else texte
 
 
-def _nie(texte: str, mots: int = None) -> bool:
+def _nie(texte: str, mots: int | None = None) -> bool:
     if mots is not None:
         texte = " ".join(MOT_RE.findall(texte)[:mots])
     return bool(NEGATION_MUT_RE.search(texte))
@@ -1881,7 +1881,7 @@ def _noms_existants(racine: str) -> frozenset:
     `.claude/` de `racine` (skills, agents, playbooks, scripts, donnees). Dossier absent : rien."""
     noms = set()
     for base in ("scripts", ".claude"):
-        for dossier, sous, fichiers in os.walk(os.path.join(racine, base)):
+        for _dossier, sous, fichiers in os.walk(os.path.join(racine, base)):
             sous[:] = [d for d in sous if d not in _DOSSIERS_IGNORES]
             for n in (*sous, *fichiers):
                 noms.add(n.lower())
@@ -1906,7 +1906,47 @@ def _nom_de_trou_utilisable(nom: str, existants: frozenset, structure: bool = Fa
     return not any(c in existants or os.path.splitext(c)[0] in existants for c in composants)
 
 
-def catalogue_gaps(runs: list, racine: str = None) -> dict:
+def _existants_paresseux(racine: str | None):
+    """Rend une fonction sans argument qui lit `_noms_existants` AU PREMIER appel seulement
+    (le parcours du disque ne se paie que si un trou à tester se présente), puis le garde."""
+    cache: list = []
+
+    def _lire() -> frozenset:
+        if not cache:
+            cache.append(_noms_existants(racine or REPO))
+        return cache[0]
+    return _lire
+
+
+def _compter_trou_structure(tc: dict, gaps: dict, existants_de) -> None:
+    """Applique le champ structuré `trou_catalogue` d'un run à `gaps` : `resolu` retranche la
+    clé, `ouvert` la compte (sauf une `creation` dont le nom existe déjà). Mal formé : rien."""
+    nom = tc.get("nom")
+    if tc.get("resolution") not in _RESOLUTIONS_TROU or not isinstance(nom, str) or not nom.strip():
+        return
+    cle = (tc["resolution"], nom.strip().lower())
+    if tc.get("statut") == "resolu":
+        gaps.pop(cle, None)   # l'etat du DERNIER run portant la cle fait foi
+    elif tc.get("statut") == "ouvert":
+        # Creer ce qui existe deja n'est pas un trou ; evolution/restauration portent par
+        # nature sur un nom existant : pas de controle.
+        if tc["resolution"] == "creation" and not _nom_de_trou_utilisable(
+                nom, existants_de(), structure=True):
+            return
+        gaps[cle] = gaps.get(cle, 0) + 1
+
+
+def _compter_trous_historiques(r: dict, gaps: dict, existants_de) -> None:
+    """Relit l'ancien motif `resolution: <type> <nom>` des `notes` d'un run NON `succes`."""
+    if r.get("resultat") == "succes":
+        return
+    for res, nom in _RE_TROU_HISTORIQUE.findall(r.get("notes") or ""):
+        nom = nom.rstrip(".,;:)")
+        if _nom_de_trou_utilisable(nom, existants_de()):
+            gaps[(res, nom.lower())] = gaps.get((res, nom.lower()), 0) + 1
+
+
+def catalogue_gaps(runs: list, racine: str | None = None) -> dict:
     """Trous du catalogue (incrément C) : agrégat des demandes qu'aucun agent ne couvrait.
 
     Un trou n'est compté que s'il est STRUCTURÉ : champ `trou_catalogue` du run
@@ -1916,34 +1956,14 @@ def catalogue_gaps(runs: list, racine: str = None) -> dict:
     L'ancien motif `resolution: <type> <nom>` des `notes` ne sert qu'à relire l'historique :
     il ne produit un trou que si le run n'est pas `succes` ET que le nom n'existe nulle part
     (skill, agent, playbook, script sous scripts/ ou .claude/) et n'est ni numérique ni générique."""
-    gaps = {}
-    existants = None
+    gaps: dict = {}
+    existants_de = _existants_paresseux(racine)
     for r in runs:
         tc = r.get("trou_catalogue")
         if isinstance(tc, dict):
-            nom = tc.get("nom")
-            if tc.get("resolution") in _RESOLUTIONS_TROU and isinstance(nom, str) and nom.strip():
-                cle = (tc["resolution"], nom.strip().lower())
-                if tc.get("statut") == "resolu":
-                    gaps.pop(cle, None)   # l'etat du DERNIER run portant la cle fait foi
-                elif tc.get("statut") == "ouvert":
-                    if tc["resolution"] == "creation":
-                        # Creer ce qui existe deja n'est pas un trou ; evolution/restauration
-                        # portent par nature sur un nom existant : pas de controle.
-                        if existants is None:
-                            existants = _noms_existants(racine or REPO)
-                        if not _nom_de_trou_utilisable(nom, existants, structure=True):
-                            continue
-                    gaps[cle] = gaps.get(cle, 0) + 1
-            continue
-        if r.get("resultat") == "succes":
-            continue
-        for res, nom in _RE_TROU_HISTORIQUE.findall(r.get("notes") or ""):
-            if existants is None:
-                existants = _noms_existants(racine or REPO)
-            nom = nom.rstrip(".,;:)")
-            if _nom_de_trou_utilisable(nom, existants):
-                gaps[(res, nom.lower())] = gaps.get((res, nom.lower()), 0) + 1
+            _compter_trou_structure(tc, gaps, existants_de)
+        else:
+            _compter_trous_historiques(r, gaps, existants_de)
     return gaps
 
 
@@ -2372,7 +2392,7 @@ _RE_SKILL_DOCTOR_LIGNE = re.compile(
 _RE_SKILL_DOCTOR_DATE = re.compile(r"^# Instantane /skill-doctor -- (?P<date>\S+)", re.MULTILINE)
 
 
-def _lire_skill_doctor(chemin: str = None) -> tuple[dict, str]:
+def _lire_skill_doctor(chemin: str | None = None) -> tuple[dict, str]:
     """(usages, date_rapport) depuis le dernier instantané `/skill-doctor`
     (`skill_doctor_snapshot.py`, capturé à la demande, jamais par ce scan).
 
@@ -2402,7 +2422,7 @@ def _lire_skill_doctor(chemin: str = None) -> tuple[dict, str]:
     return usages, date_rapport
 
 
-def _skill_doctor_perime(date_rapport: str, max_jours: int = None) -> bool:
+def _skill_doctor_perime(date_rapport: str, max_jours: int | None = None) -> bool:
     """True si un instantané /skill-doctor existe mais est trop vieux pour contredire
     quoi que ce soit (finding skill_doctor_snapshot:instantane-perime-17j, arbitré le
     2026-09-26 : toutes les entrées `contredit_par_skill_doctor` reposaient sur un
